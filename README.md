@@ -3,6 +3,8 @@
 직접 눌러 보며 배우는 한국어 프로그래밍 언어론 학습 자료입니다.
 Robert W. Sebesta, *Concepts of Programming Languages* (12th ed.)의 1~16장 구성을 따라 핵심 개념을 요약하고, 개념을 직접 실행해 볼 수 있는 위젯과 퀴즈를 붙였습니다.
 
+**사이트:** https://dev-jonghoonpark.github.io/concepts-of-programming-languages/
+
 ## 구성
 
 | 장 | 주제 |
