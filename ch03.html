@@ -1,0 +1,599 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>3장 · Syntax와 Semantics 기술 — PL Lab</title>
+<link rel="stylesheet" href="assets/style.css">
+<script src="assets/app.js"></script>
+<style>
+  /* 3장 전용: parse tree 가로 스크롤, sentential form 칩 */
+  .tree-scroll { overflow-x: auto; padding-bottom: 2px; }
+  .widget .tree-scroll svg { max-width: none; }
+  .widget input[type="text"] { max-width: 100%; }
+  .widget .controls label { flex-wrap: wrap; max-width: 100%; }
+  .sform { display: flex; flex-wrap: wrap; gap: 5px; font-family: var(--mono); font-size: 14px; line-height: 1.5; }
+  .sform span { padding: 1px 7px; border-radius: 6px; border: 1px solid var(--line); background: var(--surface); }
+  .sform .nt { color: var(--blue); border-color: var(--blue); background: var(--blue-soft); }
+  .sform .new { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .sform .next { box-shadow: inset 0 -3px 0 var(--yellow); }
+  pre.deriv { max-height: 320px; overflow: auto; font-size: 13px; }
+  .widget details { margin: 0 0 10px; }
+  .widget details pre { margin: 6px 0 0; }
+  .widget table.small td, .widget table.small th { font-size: 13.5px; }
+</style>
+</head>
+<body data-chapter="3">
+<main>
+
+<header class="chapter-head">
+  <p class="eyebrow">Chapter 3 · Describing Syntax and Semantics</p>
+  <h1>Syntax와 Semantics 기술</h1>
+  <p class="lead">프로그래밍 언어를 정의하려면 "어떤 글이 올바른 프로그램인가"와 "그 프로그램이 무엇을 뜻하는가"를 정확히 적을 수 있어야 합니다. 이 장에서는 앞의 것을 적는 표준 도구인 BNF와 parse tree를 자세히 다루고, 문법만으로는 못 적는 규칙을 담는 attribute grammar, 그리고 의미를 형식적으로 적는 세 가지 방법을 차례로 살펴봅니다.</p>
+  <div class="objectives">
+    <h4>이 장을 마치면</h4>
+    <ul>
+      <li>BNF 규칙으로 문장을 유도하고 parse tree를 그릴 수 있습니다.</li>
+      <li>grammar가 ambiguous하다는 것이 무슨 뜻인지, 우선순위와 결합 규칙을 grammar로 어떻게 강제하는지 설명할 수 있습니다.</li>
+      <li>EBNF와 BNF를 서로 바꿔 쓸 수 있습니다.</li>
+      <li>attribute grammar로 type 규칙을 검사하는 과정을 parse tree 위에서 따라갈 수 있습니다.</li>
+      <li>operational, denotational, axiomatic semantics의 생각을 구분하고, 대입문의 weakest precondition을 계산할 수 있습니다.</li>
+    </ul>
+  </div>
+</header>
+
+<section id="intro">
+<h2>1. Syntax와 semantics</h2>
+<p>언어를 설명하는 글은 여러 사람이 읽습니다. 설계가 끝나기 전에 미리 써 보는 <b>초기 평가자</b>, 그 언어를 실제로 만드는 <b>구현자</b>, 그리고 언어로 프로그램을 짜는 <b>사용자</b>입니다. 셋 모두에게 정확하면서도 읽기 쉬운 설명을 쓰기는 어렵습니다. ALGOL 60과 ALGOL 68은 처음부터 형식적인 설명으로 발표됐지만 새 표기법을 썼기 때문에 이해하기 어려웠고, 그 탓에 받아들여지는 데에도 손해를 봤습니다. 반대로 설명이 느슨해서 조금씩 다른 방언이 여럿 생긴 언어도 있습니다.</p>
+<p>언어 연구는 자연어처럼 두 부분으로 나눌 수 있습니다.</p>
+<div class="grid">
+  <div class="card"><h4>Syntax</h4><p>식, 문장, 프로그램 단위가 어떤 <b>모양</b>이어야 하는가.</p></div>
+  <div class="card"><h4>Semantics</h4><p>그런 모양의 식, 문장, 프로그램 단위가 무엇을 <b>뜻하는가</b>.</p></div>
+</div>
+<p>예를 들어 Java의 <code>while</code> 문의 syntax는 <code>while (boolean_expr) statement</code>입니다. semantics는 "Boolean 식이 참이면 안의 문장을 실행하고 다시 식을 검사하며, 거짓이면 <code>while</code> 다음 문장으로 넘어간다"입니다. 잘 설계된 언어에서는 모양만 보고도 뜻을 짐작할 수 있습니다. 둘을 나눠서 다루지만 실제로는 밀접하게 이어져 있다는 뜻입니다.</p>
+<p>syntax를 적는 일은 semantics를 적는 일보다 쉽습니다. syntax에는 짧고 널리 받아들여진 표기법(BNF)이 있지만, semantics에는 아직 그런 표기법이 없기 때문입니다.</p>
+</section>
+
+<section id="describing-syntax">
+<h2>2. Syntax 기술의 일반적인 문제</h2>
+<p><span class="term">language</span>는 어떤 alphabet의 글자로 만든 string의 집합입니다. 그 string을 <span class="term">sentence</span>(또는 statement)라고 하고, syntax 규칙은 어떤 string이 그 language에 속하는지를 정합니다.</p>
+<p>형식적인 syntax 설명은 보통 가장 작은 단위까지 다루지 않습니다. 그 작은 단위가 <span class="term">lexeme</span>입니다. 숫자 literal, 연산자, 특수어 같은 것들이고, 이것들의 모양은 따로 lexical specification으로 적습니다. 그러면 프로그램을 글자가 아니라 lexeme의 나열로 볼 수 있습니다.</p>
+<p>lexeme은 무리로 나뉩니다. 변수·메서드·클래스 이름은 모두 <b>identifier</b>라는 무리에 들어갑니다. 이 무리의 이름이 <span class="term">token</span>입니다. 곧 token은 lexeme의 범주이고, <code>sum</code>과 <code>total</code>은 identifier token의 lexeme입니다. <code>+</code>처럼 lexeme이 하나뿐인 token도 있습니다.</p>
+<div class="table-scroll">
+<table style="max-width:460px">
+  <tr><th>Lexeme</th><th>Token</th></tr>
+  <tr><td><code>index</code></td><td>identifier</td></tr>
+  <tr><td><code>=</code></td><td>equal_sign</td></tr>
+  <tr><td><code>2</code></td><td>int_literal</td></tr>
+  <tr><td><code>*</code></td><td>mult_op</td></tr>
+  <tr><td><code>count</code></td><td>identifier</td></tr>
+  <tr><td><code>+</code></td><td>plus_op</td></tr>
+  <tr><td><code>17</code></td><td>int_literal</td></tr>
+  <tr><td><code>;</code></td><td>semicolon</td></tr>
+</table>
+</div>
+<p class="small muted">Java 문장 <code>index = 2 * count + 17;</code>의 lexeme과 token</p>
+
+<h3>Recognizer와 generator</h3>
+<p>language를 형식적으로 정의하는 방법은 두 가지입니다.</p>
+<ul>
+  <li><span class="term">recognizer</span> — string을 받아서 그 language에 속하는지 아닌지만 판정하는 장치입니다. 올바른 문장만 통과시키는 거름망이라고 볼 수 있습니다. compiler의 syntax analysis 부분(parser)이 바로 recognizer입니다. 모든 string을 검사하는 것이 아니라 주어진 프로그램이 올바른지만 판단하면 됩니다. 4장에서 자세히 봅니다.</li>
+  <li><span class="term">generator</span> — 그 language의 sentence를 만들어 내는 장치입니다. 누를 때마다 문장이 하나씩 나오는 버튼처럼 생각할 수 있습니다. 어떤 문장이 나올지 모르니 쓸모없어 보이지만, 사람은 generator의 구조와 비교해서 어떤 문장이 올바른지 판단할 수 있기 때문에 언어 설명으로는 오히려 더 읽기 좋습니다.</li>
+</ul>
+<p>같은 language의 generator와 recognizer 사이에는 밀접한 관계가 있습니다. 이 발견에서 형식 언어 이론과 compiler 설계 이론의 많은 부분이 나왔습니다.</p>
+
+<div class="quiz" data-answer="2">
+  <p class="quiz-q">token과 lexeme의 관계를 바르게 말한 것은?</p>
+  <ol>
+    <li>lexeme은 token을 여러 개 모은 것이다.</li>
+    <li>token과 lexeme은 같은 것을 부르는 두 이름이다.</li>
+    <li>token은 lexeme의 범주이고, lexeme은 그 범주에 속하는 실제 글자열이다.</li>
+    <li>token은 프로그램의 문장 하나이고, lexeme은 그 문장의 의미이다.</li>
+  </ol>
+  <p class="quiz-explain">identifier라는 token에는 <code>index</code>, <code>count</code> 같은 여러 lexeme이 속합니다. <code>+</code>처럼 lexeme이 하나뿐인 token도 있지만, 그래도 token은 범주이고 lexeme은 그 실례입니다.</p>
+</div>
+</section>
+
+<section id="bnf">
+<h2>3. BNF와 context-free grammar</h2>
+<p>1950년대 중후반, 서로 관련 없는 연구를 하던 두 사람이 같은 syntax 기술 방법을 만들었습니다. 언어학자 Noam Chomsky는 grammar를 네 부류로 나눴는데, 그중 <b>regular</b> grammar는 token의 모양을, <b>context-free</b> grammar는 (몇 가지 예외를 빼면) 프로그래밍 언어 전체의 syntax를 적는 데 알맞았습니다. 비슷한 시기에 John Backus가 ALGOL 58을 설명하려고 새 표기법을 발표했고, Peter Naur가 이를 조금 고쳐 ALGOL 60 보고서에 썼습니다. 이것이 <span class="term">BNF</span>(Backus-Naur Form)입니다. BNF는 Chomsky의 context-free grammar와 거의 같아서, 이 책에서는 BNF와 grammar를 같은 뜻으로 씁니다.</p>
+
+<h3>기본 개념</h3>
+<p>다른 언어를 설명하는 언어를 <span class="term">metalanguage</span>라고 하는데, BNF는 프로그래밍 언어의 metalanguage입니다. BNF는 syntax 구조에 이름(abstraction)을 붙여 씁니다. 보통 꺾쇠괄호로 이름을 감쌉니다.</p>
+<pre>&lt;assign&gt; → &lt;var&gt; = &lt;expression&gt;</pre>
+<ul>
+  <li>화살표 왼쪽은 정의하려는 abstraction으로 <span class="term">LHS</span>(left-hand side)라고 합니다.</li>
+  <li>오른쪽은 그 정의로 <span class="term">RHS</span>(right-hand side)라고 합니다. token, lexeme, 다른 abstraction이 섞여 있습니다.</li>
+  <li>LHS와 RHS를 합친 것 전체가 <span class="term">rule</span>(production)입니다.</li>
+</ul>
+<p>이 규칙은 "&lt;assign&gt;은 &lt;var&gt; 다음에 lexeme <code>=</code>, 그다음에 &lt;expression&gt;이 오는 것"이라는 뜻이고, <code>total = subtotal1 + subtotal2</code>가 그런 문장의 예입니다. abstraction은 <span class="term">nonterminal</span>, lexeme과 token은 <span class="term">terminal</span>이라고 부르며, grammar는 규칙의 모음입니다.</p>
+<p>한 nonterminal에 정의가 여럿이면 <code>|</code>(논리적 OR)로 묶어 한 규칙으로 쓸 수 있습니다.</p>
+<pre>&lt;if_stmt&gt; → if ( &lt;logic_expr&gt; ) &lt;stmt&gt;
+          | if ( &lt;logic_expr&gt; ) &lt;stmt&gt; else &lt;stmt&gt;</pre>
+<p>BNF는 단순하지만 프로그래밍 언어 syntax의 거의 전부를 적을 수 있습니다. 비슷한 것의 목록, 구조가 나오는 순서, 임의 깊이의 중첩, 그리고 연산자의 우선순위와 결합 규칙까지 나타낼 수 있습니다.</p>
+
+<h3>목록은 재귀로</h3>
+<p>수학에서는 목록을 <code>1, 2, …</code>처럼 말줄임표로 적지만 BNF에는 말줄임표가 없습니다. 대신 <b>재귀</b>를 씁니다. LHS가 자기 RHS에 다시 나오는 규칙을 recursive하다고 합니다.</p>
+<pre>&lt;ident_list&gt; → identifier
+             | identifier , &lt;ident_list&gt;</pre>
+<p>&lt;ident_list&gt;는 identifier 하나이거나, identifier와 쉼표 뒤에 또 &lt;ident_list&gt;가 오는 것입니다.</p>
+
+<h3>Derivation</h3>
+<p>grammar는 language를 정의하는 generator입니다. <span class="term">start symbol</span>이라는 특별한 nonterminal에서 시작해 규칙을 차례로 적용하면 sentence가 만들어집니다. 이 규칙 적용의 나열이 <span class="term">derivation</span>입니다. 다음은 책의 예제 3.1, 대입문만 있는 작은 언어의 grammar입니다.</p>
+<pre>&lt;program&gt;    → begin &lt;stmt_list&gt; end
+&lt;stmt_list&gt;  → &lt;stmt&gt; | &lt;stmt&gt; ; &lt;stmt_list&gt;
+&lt;stmt&gt;       → &lt;var&gt; = &lt;expression&gt;
+&lt;var&gt;        → A | B | C
+&lt;expression&gt; → &lt;var&gt; + &lt;var&gt; | &lt;var&gt; - &lt;var&gt; | &lt;var&gt;</pre>
+<p>유도의 각 단계는 앞 string에 있는 nonterminal 하나를 그 정의 중 하나로 바꿉니다. 기호 <code>=&gt;</code>는 "derives"라고 읽고, 유도 중에 나오는 string 하나하나(start symbol 포함)를 <span class="term">sentential form</span>이라고 합니다. 매번 <b>가장 왼쪽</b> nonterminal을 바꾸는 유도를 <span class="term">leftmost derivation</span>이라고 하고, nonterminal이 하나도 남지 않으면 그 sentential form이 만들어진 sentence입니다. rightmost derivation이나 그 어느 쪽도 아닌 순서로 유도할 수도 있지만, 유도 순서는 grammar가 만드는 language에 영향을 주지 않습니다.</p>
+<p>RHS를 어떻게 고르느냐에 따라 다른 문장이 만들어지고, 모든 선택을 다 해 보면 language 전체가 나옵니다. 물론 language는 대개 무한하므로 유한한 시간 안에 다 만들 수는 없습니다.</p>
+<p>예제 3.2는 대입문의 오른쪽에 <code>+</code>, <code>*</code>, 괄호가 있는 식을 허용하는 grammar입니다.</p>
+<pre>&lt;assign&gt; → &lt;id&gt; = &lt;expr&gt;
+&lt;id&gt;     → A | B | C
+&lt;expr&gt;   → &lt;id&gt; + &lt;expr&gt; | &lt;id&gt; * &lt;expr&gt; | ( &lt;expr&gt; ) | &lt;id&gt;</pre>
+
+<h3>Parse tree</h3>
+<p>grammar의 큰 장점은 sentence의 계층 구조를 자연스럽게 보여 준다는 것입니다. 그 구조를 그린 것이 <span class="term">parse tree</span>입니다. 내부 node에는 nonterminal이, 잎에는 terminal이 붙고, 각 subtree는 문장 속 abstraction 하나에 해당합니다. derivation과 parse tree는 서로에게서 쉽게 만들 수 있습니다.</p>
+
+<div class="widget">
+  <div class="widget-title">한 단계씩 유도하며 parse tree 키우기</div>
+  <div class="widget-body">
+    <p class="hint">grammar를 고르고 문장을 입력하세요(token 사이는 띄어 써도 되고 붙여 써도 됩니다). "다음"을 누를 때마다 nonterminal 하나가 RHS로 바뀌고 parse tree도 한 층 자랍니다. 노란 node는 다음에 바꿀 nonterminal입니다. leftmost와 rightmost를 바꿔 보면 유도 순서는 달라도 tree는 같다는 것을 확인할 수 있습니다.</p>
+    <div id="w-derive"></div>
+  </div>
+</div>
+
+<div class="quiz" data-answer="0">
+  <p class="quiz-q">예제 3.2 grammar에서 <code>A = B + C</code>를 leftmost derivation으로 유도합니다. <code>&lt;assign&gt;</code>에서 두 단계 유도한 sentential form은?</p>
+  <ol>
+    <li><code>A = &lt;expr&gt;</code></li>
+    <li><code>&lt;id&gt; = &lt;expr&gt;</code></li>
+    <li><code>&lt;id&gt; = &lt;id&gt; + &lt;expr&gt;</code></li>
+    <li><code>A = &lt;id&gt; + &lt;expr&gt;</code></li>
+  </ol>
+  <p class="quiz-explain">첫 단계에서 <code>&lt;assign&gt; =&gt; &lt;id&gt; = &lt;expr&gt;</code>가 되고, 둘째 단계에서는 가장 왼쪽 nonterminal인 <code>&lt;id&gt;</code>를 <code>A</code>로 바꿉니다. 3번은 <code>&lt;expr&gt;</code>를 먼저 바꾼 것이라 leftmost가 아닙니다. 4번은 세 단계 뒤의 모양입니다.</p>
+</div>
+</section>
+
+<section id="ambiguity">
+<h2>4. Ambiguity, 우선순위, 결합 규칙</h2>
+<p>어떤 sentential form에 서로 다른 parse tree가 둘 이상 있으면 그 grammar를 <span class="term">ambiguous</span>하다고 합니다. 예제 3.3은 예제 3.2를 조금 바꾼 것입니다.</p>
+<pre>&lt;assign&gt; → &lt;id&gt; = &lt;expr&gt;
+&lt;id&gt;     → A | B | C
+&lt;expr&gt;   → &lt;expr&gt; + &lt;expr&gt; | &lt;expr&gt; * &lt;expr&gt; | ( &lt;expr&gt; ) | &lt;id&gt;</pre>
+<p>예제 3.2에서는 식의 tree가 오른쪽으로만 자랄 수 있었는데, 이 grammar는 양쪽으로 자랄 수 있습니다. 그래서 <code>A = B + C * A</code> 같은 문장에 parse tree가 두 개 생깁니다.</p>
+<p>이것이 왜 문제일까요? compiler는 문장의 parse tree를 보고 어떤 코드를 만들지 정합니다. tree가 여럿이면 문장의 의미를 하나로 정할 수 없습니다. 같은 문장에 leftmost derivation(또는 rightmost derivation)이 둘 이상 있는 것도 ambiguous하다는 표시입니다. 참고로 임의의 grammar가 ambiguous한지 판정하는 일반적인 방법은 수학적으로 존재하지 않습니다. 어떤 parser는 ambiguous한 grammar를 그대로 쓰면서 grammar 밖의 정보(설계자가 정한 규칙)로 tree를 고르기도 하지만, 많은 경우 같은 language를 만드는 모호하지 않은 grammar로 고쳐 쓸 수 있습니다.</p>
+
+<h3>연산자 우선순위</h3>
+<p><code>x + y * z</code>에서 덧셈과 곱셈 중 무엇을 먼저 할지는 의미의 문제이고, 연산자에 <b>우선순위</b>를 매겨서 답합니다. grammar는 이것을 tree 모양으로 나타낼 수 있습니다. tree에서 <b>더 아래에서 만들어진 연산자가 먼저 계산</b>되므로 우선순위가 더 높은 셈입니다. 예제 3.3의 두 tree는 이 점에서 서로 모순된 정보를 줍니다.</p>
+<p>예제 3.2는 모호하지는 않지만 우선순위가 이상합니다. 이 grammar에서는 연산자 종류와 상관없이 <b>가장 오른쪽 연산자가 가장 아래</b>에 놓입니다. <code>A + B * C</code>에서는 <code>*</code>가 먼저지만 <code>A * B + C</code>에서는 <code>+</code>가 먼저입니다.</p>
+<p>우선순위를 제대로 지키려면 우선순위가 다른 연산자의 피연산자를 서로 다른 nonterminal로 나타냅니다. &lt;expr&gt;은 <code>+</code>만 직접 만들고 오른쪽 피연산자로 새 nonterminal &lt;term&gt;을 씁니다. &lt;term&gt;은 <code>*</code>를 만들고 오른쪽 피연산자로 &lt;factor&gt;를 씁니다. 그러면 <code>*</code>는 어느 유도에서나 start symbol에서 더 멀리 떨어져 있어서 항상 tree의 아래쪽에 놓입니다. 예제 3.4입니다.</p>
+<pre>&lt;assign&gt; → &lt;id&gt; = &lt;expr&gt;
+&lt;id&gt;     → A | B | C
+&lt;expr&gt;   → &lt;expr&gt; + &lt;term&gt; | &lt;term&gt;
+&lt;term&gt;   → &lt;term&gt; * &lt;factor&gt; | &lt;factor&gt;
+&lt;factor&gt; → ( &lt;expr&gt; ) | &lt;id&gt;</pre>
+<p>이 grammar는 예제 3.2, 3.3과 같은 language를 만들지만 모호하지 않고, 보통의 우선순위를 지킵니다. 모호하지 않은 grammar에서는 모든 유도가 parse tree 하나에 대응합니다. 다만 같은 tree를 leftmost 유도로도, rightmost 유도로도 나타낼 수 있습니다(위 실습에서 예제 3.4를 골라 두 방식을 비교해 보세요).</p>
+
+<h3>결합 규칙</h3>
+<p><code>A / B * C</code>처럼 우선순위가 같은 연산자가 둘 있으면(같은 연산자가 두 번 나와도 마찬가지) 어느 쪽을 먼저 할지 정하는 규칙이 또 필요합니다. 이것이 <span class="term">associativity</span>입니다.</p>
+<p>예제 3.4로 <code>A = B + C + A</code>의 tree를 그리면 왼쪽 <code>+</code>가 오른쪽 <code>+</code>보다 아래에 놓입니다. 덧셈이 왼쪽 결합이라는 뜻입니다. 수학에서 덧셈은 결합 법칙이 성립하니 상관없어 보이지만, 컴퓨터의 부동소수점 덧셈은 그렇지 않습니다. 유효 숫자가 7자리일 때 10<sup>7</sup>에 1을 하나씩 열 번 더하면 1이 여덟째 자리에 놓여 매번 사라지지만, 1 열 개를 먼저 더한 뒤 더하면 1.000001 × 10<sup>7</sup>이 됩니다. 뺄셈과 나눗셈은 수학에서도 결합 법칙이 성립하지 않으므로 결합 규칙이 더욱 중요합니다.</p>
+<ul>
+  <li>LHS가 RHS의 <b>맨 앞</b>에 다시 나오는 규칙은 <span class="term">left recursive</span>하고, 왼쪽 결합을 나타냅니다. 예제 3.4의 <code>+</code>와 <code>*</code>가 그렇습니다.</li>
+  <li>LHS가 RHS의 <b>맨 끝</b>에 나오면 <span class="term">right recursive</span>하고, 오른쪽 결합을 나타냅니다. 대부분의 언어에서 거듭제곱은 오른쪽 결합입니다.</li>
+</ul>
+<pre>&lt;factor&gt; → &lt;exp&gt; ** &lt;factor&gt; | &lt;exp&gt;
+&lt;exp&gt;    → ( &lt;expr&gt; ) | id</pre>
+<div class="callout warn">
+  <span class="callout-title">왼쪽 재귀의 대가</span>
+  왼쪽 재귀가 있으면 쓸 수 없는 중요한 syntax analysis 알고리즘이 있습니다(<a href="ch04.html">4장</a>의 recursive descent). 그런 알고리즘을 쓰려면 grammar에서 왼쪽 재귀를 없애야 하고, 그러면 grammar가 왼쪽 결합을 직접 나타내지 못합니다. 다행히 왼쪽 결합은 grammar가 아니라 compiler가 강제할 수 있습니다.
+</div>
+
+<div class="widget">
+  <div class="widget-title">같은 문장, 다른 parse tree</div>
+  <div class="widget-body">
+    <p class="hint">모호한 grammar(예제 3.3)로 만들 수 있는 parse tree를 모두 찾아 하나씩 보여 줍니다. 변수 값을 정해 두면 tree마다 계산 결과가 어떻게 달라지는지 보입니다. 연산자를 늘려 tree 수가 어떻게 불어나는지, 괄호를 넣으면 어떻게 되는지도 확인해 보세요. 탭을 바꾸면 예제 3.4 grammar의 유일한 tree가 나옵니다.</p>
+    <div id="w-ambig"></div>
+  </div>
+</div>
+
+<div class="quiz" data-answer="3">
+  <p class="quiz-q">예제 3.2 grammar(<code>&lt;expr&gt; → &lt;id&gt; + &lt;expr&gt; | &lt;id&gt; * &lt;expr&gt; | ( &lt;expr&gt; ) | &lt;id&gt;</code>)로 <code>A = B * C + A</code>의 parse tree를 그리면, 이 tree가 뜻하는 계산은?</p>
+  <ol>
+    <li><code>(B * C) + A</code>. 곱셈의 우선순위가 높기 때문이다.</li>
+    <li>tree가 두 개라 정할 수 없다.</li>
+    <li><code>(B * C) + A</code>. 왼쪽 연산자가 먼저 계산되기 때문이다.</li>
+    <li><code>B * (C + A)</code>. 가장 오른쪽 연산자인 <code>+</code>가 가장 아래에 놓이기 때문이다.</li>
+  </ol>
+  <p class="quiz-explain">예제 3.2는 모호하지 않지만 tree가 오른쪽으로만 자랍니다. <code>&lt;id&gt; * &lt;expr&gt;</code>에서 <code>&lt;expr&gt;</code>가 <code>C + A</code>를 통째로 만들기 때문에 <code>+</code>가 더 아래에 있고 먼저 계산됩니다. 연산자 종류가 아니라 위치가 순서를 정합니다.</p>
+</div>
+
+<div class="quiz" data-answer="1">
+  <p class="quiz-q">규칙 <code>&lt;expr&gt; → &lt;term&gt; - &lt;expr&gt; | &lt;term&gt;</code>으로 <code>A - B - C</code>를 분석하면 어떤 결합 규칙이 됩니까?</p>
+  <ol>
+    <li>왼쪽 결합: <code>(A - B) - C</code></li>
+    <li>오른쪽 결합: <code>A - (B - C)</code></li>
+    <li>결합 규칙이 정해지지 않는다(ambiguous하다).</li>
+    <li>우선순위가 같으면 grammar로는 결합 규칙을 나타낼 수 없다.</li>
+  </ol>
+  <p class="quiz-explain">LHS <code>&lt;expr&gt;</code>가 RHS의 맨 끝에 나오는 right recursive 규칙입니다. 첫 <code>-</code>의 오른쪽 피연산자 <code>&lt;expr&gt;</code>가 <code>B - C</code>를 만들어 그쪽이 더 아래에 놓이므로 오른쪽 결합입니다. 뺄셈에는 잘못된 결합 규칙이므로, 뺄셈을 이렇게 정의하면 안 됩니다.</p>
+</div>
+
+<h3>if-else의 모호성</h3>
+<p>Java의 if 문 규칙에 <code>&lt;stmt&gt; → &lt;if_stmt&gt;</code>까지 있으면 다음 sentential form에 parse tree가 두 개 생깁니다.</p>
+<pre>if (&lt;logic_expr&gt;) if (&lt;logic_expr&gt;) &lt;stmt&gt; else &lt;stmt&gt;</pre>
+<p><code>else</code>가 바깥 <code>if</code>에 붙는 tree와 안쪽 <code>if</code>에 붙는 tree입니다. 다음 코드에서 <code>else</code>가 바깥에 붙으면 <code>done</code>이 참이 아닐 때 나눗셈을 하게 되는데, 이것은 아마 작성자의 의도가 아닐 것입니다(실제 언어에서 생기는 문제는 <a href="ch08.html">8장</a>에서 다룹니다).</p>
+<pre>if (done == true)
+  if (denom == 0)
+    quotient = 0;
+  else quotient = num / denom;</pre>
+<p>많은 언어의 규칙은 "<code>else</code>는 아직 짝이 없는 가장 가까운 앞의 then 절과 짝을 짓는다"입니다. 그러면 then 절과 그 짝인 else 사이에는 else 없는 if가 올 수 없습니다. 이것을 grammar에 담으려면 문장을 둘로 나눕니다. else 없는 if를 <b>unmatched</b>, 나머지 모든 문장을 <b>matched</b>라고 부릅니다.</p>
+<pre>&lt;stmt&gt;      → &lt;matched&gt; | &lt;unmatched&gt;
+&lt;matched&gt;   → if (&lt;logic_expr&gt;) &lt;matched&gt; else &lt;matched&gt;
+            | if가 아닌 모든 문장
+&lt;unmatched&gt; → if (&lt;logic_expr&gt;) &lt;stmt&gt;
+            | if (&lt;logic_expr&gt;) &lt;matched&gt; else &lt;unmatched&gt;</pre>
+<p>이 grammar에서는 위의 sentential form에 parse tree가 하나뿐입니다. else 앞에는 반드시 matched 문장이 와야 하므로 안쪽 if가 else를 가져갑니다.</p>
+</section>
+
+<section id="ebnf">
+<h2>5. Extended BNF</h2>
+<p>BNF의 몇 가지 불편을 덜려고 확장한 표기를 통틀어 <span class="term">EBNF</span>(Extended BNF)라고 부릅니다. 버전마다 조금씩 다르지만, 확장은 <b>표현력을 늘리지 않고</b> 읽기와 쓰기만 편하게 합니다. 흔히 들어가는 확장은 세 가지입니다.</p>
+<div class="table-scroll">
+<table>
+  <tr><th style="width:24%">표기</th><th>뜻</th><th style="width:40%">예</th></tr>
+  <tr><td><code>[ … ]</code></td><td>있어도 되고 없어도 되는 부분</td><td><code>&lt;if_stmt&gt; → if (&lt;expression&gt;) &lt;statement&gt; [else &lt;statement&gt;]</code></td></tr>
+  <tr><td><code>{ … }</code></td><td>0번 이상 반복. 재귀와 규칙 두 개 대신 반복으로 목록을 씁니다</td><td><code>&lt;ident_list&gt; → &lt;identifier&gt; {, &lt;identifier&gt;}</code></td></tr>
+  <tr><td><code>( … | … )</code></td><td>무리 중 하나를 고름</td><td><code>&lt;term&gt; → &lt;term&gt; (* | / | %) &lt;factor&gt;</code></td></tr>
+</table>
+</div>
+<p>괄호들은 <span class="term">metasymbol</span>입니다. 기술하는 언어의 terminal이 아니라 표기 도구라는 뜻입니다. 기술하는 언어에도 같은 기호가 terminal로 있으면 그 기호에 밑줄을 긋거나 따옴표로 감쌉니다.</p>
+<p>예제 3.5는 같은 식 grammar의 두 버전입니다.</p>
+<div class="cols">
+<div><pre>BNF:
+&lt;expr&gt;   → &lt;expr&gt; + &lt;term&gt;
+         | &lt;expr&gt; - &lt;term&gt;
+         | &lt;term&gt;
+&lt;term&gt;   → &lt;term&gt; * &lt;factor&gt;
+         | &lt;term&gt; / &lt;factor&gt;
+         | &lt;factor&gt;
+&lt;factor&gt; → &lt;exp&gt; ** &lt;factor&gt;
+         | &lt;exp&gt;
+&lt;exp&gt;    → (&lt;expr&gt;)
+         | id</pre></div>
+<div><pre>EBNF:
+&lt;expr&gt;   → &lt;term&gt; {(+ | -) &lt;term&gt;}
+&lt;term&gt;   → &lt;factor&gt; {(* | /) &lt;factor&gt;}
+&lt;factor&gt; → &lt;exp&gt; { ** &lt;exp&gt;}
+&lt;exp&gt;    → (&lt;expr&gt;)
+         | id</pre></div>
+</div>
+<p>BNF의 <code>&lt;expr&gt; → &lt;expr&gt; + &lt;term&gt;</code>은 <code>+</code>를 왼쪽 결합으로 강제하지만, EBNF의 <code>&lt;expr&gt; → &lt;term&gt; {+ &lt;term&gt;}</code>은 결합 방향을 말해 주지 않습니다. EBNF grammar를 바탕으로 한 syntax analyzer는 분석 과정에서 올바른 결합 규칙을 지키도록 만들어야 합니다(<a href="ch04.html">4장</a>).</p>
+<p>오른쪽 중괄호에 위첨자 숫자로 반복 상한을 적거나 <code>+</code> 위첨자로 "한 번 이상"을 나타내는 버전도 있어서, <code>begin &lt;stmt&gt; {&lt;stmt&gt;} end</code>와 <code>begin {&lt;stmt&gt;}<sup>+</sup> end</code>는 같습니다. 화살표 대신 콜론을 쓰고 RHS를 다음 줄에 적거나, <code>|</code> 대신 줄을 바꾸거나, 선택 부분을 아래첨자 <sub>opt</sub>로(<code>SimpleName (FormalParameterList<sub>opt</sub>)</code>), 택일을 "one of"로 쓰는 변형도 있습니다. ISO/IEC 14977:1996이라는 EBNF 표준(<code>=</code> 사용, RHS 끝에 세미콜론, 모든 terminal에 따옴표)도 있지만 거의 쓰이지 않습니다.</p>
+
+<div class="widget">
+  <div class="widget-title">EBNF와 BNF 서로 바꾸기</div>
+  <div class="widget-body">
+    <p class="hint">EBNF → BNF: <code>[ ]</code>는 "없는 경우/있는 경우"로, <code>( | )</code>는 RHS 여러 개로, <code>β {α}</code> 꼴의 규칙은 예제 3.5처럼 왼쪽 재귀로, 그 밖의 <code>{ }</code>는 새 nonterminal로 바꿉니다. BNF → EBNF는 왼쪽 재귀, 오른쪽 재귀 목록, 한 부분만 다른 두 RHS를 알아보고 줄여 씁니다. terminal로 쓰는 괄호는 <code>'('</code>처럼 따옴표로 감싸세요. (<code>|</code>가 없는 <code>( … )</code>는 terminal 괄호로 봅니다.)</p>
+    <div id="w-ebnf"></div>
+  </div>
+</div>
+
+<h3>Grammar와 recognizer</h3>
+<p>context-free grammar가 주어지면 그 language의 recognizer를 알고리즘으로 만들 수 있습니다. 이 일을 해 주는 소프트웨어가 여럿 있고, 새 언어의 compiler에서 syntax analysis 부분을 빨리 만들 수 있게 해 줍니다. 초기의 대표적인 syntax analyzer generator가 <b>yacc</b>(yet another compiler compiler)입니다.</p>
+
+<div class="quiz" data-answer="1">
+  <p class="quiz-q">EBNF에 대한 설명으로 맞는 것은?</p>
+  <ol>
+    <li>BNF로는 적을 수 없는 language도 EBNF로는 적을 수 있다.</li>
+    <li>표현력은 BNF와 같고, 선택·반복·택일을 짧게 적게 해 줄 뿐이다.</li>
+    <li><code>&lt;expr&gt; → &lt;term&gt; {+ &lt;term&gt;}</code>은 <code>+</code>가 왼쪽 결합임을 강제한다.</li>
+    <li>EBNF의 대괄호와 중괄호는 기술하는 언어의 terminal이다.</li>
+  </ol>
+  <p class="quiz-explain">모든 EBNF 규칙은 BNF 규칙 몇 개로 풀어 쓸 수 있습니다(위 실습이 하는 일입니다). 중괄호 반복은 결합 방향을 말해 주지 않으므로 3번은 틀렸고, 괄호들은 terminal이 아니라 metasymbol입니다.</p>
+</div>
+</section>
+
+<section id="attribute">
+<h2>6. Attribute grammar</h2>
+<p><span class="term">attribute grammar</span>는 context-free grammar를 확장해서, grammar만으로는 적기 어렵거나 적을 수 없는 구조까지 기술하는 장치입니다. type 호환 규칙 같은 것을 편하게 적을 수 있습니다. 먼저 static semantics라는 개념부터 정리합니다.</p>
+
+<h3>Static semantics</h3>
+<p>BNF로 적기 <b>어려운</b> 규칙이 있습니다. Java에서는 부동소수점 값을 정수 변수에 대입할 수 없지만 반대는 됩니다. 이 제한은 BNF로도 적을 수는 있지만 nonterminal과 규칙이 많이 늘어납니다. Java의 type 규칙을 전부 BNF로 적으면 grammar가 너무 커지고, grammar 크기가 곧 syntax analyzer의 크기이므로 쓸모가 없어집니다.</p>
+<p>BNF로 적는 것이 <b>불가능한</b> 규칙도 있습니다. "모든 변수는 쓰기 전에 선언해야 한다"는 규칙은 BNF로 적을 수 없다는 것이 증명돼 있습니다.</p>
+<p>이런 규칙들을 <span class="term">static semantics</span> 규칙이라고 합니다. 실행 중의 의미와는 간접적으로만 관련되고 실제로는 프로그램의 올바른 모양에 관한 것이며, 검사를 compile 시간에 할 수 있어서 static이라는 이름이 붙었습니다. attribute grammar는 Knuth(1968)가 syntax와 static semantics를 함께 기술하려고 고안했고, 그 기본 생각은 모든 compiler에서 적어도 비형식적으로 쓰입니다.</p>
+
+<h3>정의</h3>
+<p>attribute grammar는 grammar에 다음 세 가지를 더한 것입니다.</p>
+<ul>
+  <li><span class="term">attribute</span> — grammar 기호(terminal과 nonterminal)에 붙는 값입니다. 변수처럼 값을 담습니다. 기호 X의 attribute 집합 A(X)는 서로 겹치지 않는 두 부분으로 나뉩니다.
+    <ul>
+      <li><span class="term">synthesized attribute</span> S(X) — 의미 정보를 parse tree의 <b>위로</b> 올려 보냅니다. 규칙 X<sub>0</sub> → X<sub>1</sub> … X<sub>n</sub>에서 S(X<sub>0</sub>) = f(A(X<sub>1</sub>), …, A(X<sub>n</sub>)), 곧 자식 node의 attribute에만 의존합니다.</li>
+      <li><span class="term">inherited attribute</span> I(X) — 정보를 tree의 <b>아래와 옆으로</b> 보냅니다. I(X<sub>j</sub>) = f(A(X<sub>0</sub>), …, A(X<sub>n</sub>)), 곧 부모와 형제 node의 attribute에 의존합니다. 순환을 막으려고 보통 I(X<sub>j</sub>) = f(A(X<sub>0</sub>), …, A(X<sub>j−1</sub>))처럼 자기보다 왼쪽에 있는 것에만 의존하게 제한합니다.</li>
+    </ul>
+  </li>
+  <li><span class="term">attribute computation function</span>(semantic function) — 규칙마다 붙어서 attribute 값을 어떻게 계산할지 정합니다.</li>
+  <li><span class="term">predicate function</span> — 규칙마다 붙는 Boolean 식으로, 언어의 static semantics 규칙을 나타냅니다. 허용되는 유도는 모든 predicate가 참인 것뿐이고, 거짓이면 syntax나 static semantics 위반입니다.</li>
+</ul>
+<p>attribute grammar의 parse tree는 바탕 BNF의 parse tree에 attribute 값을 붙인 것입니다. 모든 값이 계산되면 <b>fully attributed</b>되었다고 합니다. 실제로 늘 그렇게 하지는 않지만, attribute 값은 compiler가 parse tree를 다 만든 뒤에 계산한다고 생각하면 편합니다.</p>
+<p><span class="term">intrinsic attribute</span>는 잎 node의 synthesized attribute 중 값이 tree 바깥에서 정해지는 것입니다. 변수 사용의 type은 앞선 선언문으로 채워진 symbol table에서 옵니다. 처음에는 intrinsic attribute만 값이 있고, 나머지는 semantic function으로 계산합니다.</p>
+
+<h3>예: 대입문의 type 검사</h3>
+<p>아주 간단한 예부터 봅니다. Ada 프로시저의 끝에 적는 이름은 프로시저 이름과 같아야 하는데, 이 규칙은 BNF로 적을 수 없습니다. 한 규칙에 같은 nonterminal이 두 번 나오면 대괄호 첨자로 구별합니다.</p>
+<pre>Syntax rule: &lt;proc_def&gt; → procedure &lt;proc_name&gt;[1] &lt;proc_body&gt; end &lt;proc_name&gt;[2];
+Predicate:   &lt;proc_name&gt;[1].string == &lt;proc_name&gt;[2].string</pre>
+<p>이제 책의 큰 예제 3.6입니다. 변수는 A, B, C뿐이고 type은 <code>int</code>나 <code>real</code>입니다. 오른쪽은 변수 하나이거나 변수 두 개의 합입니다. 두 피연산자의 type이 다르면 식의 type은 <code>real</code>, 같으면 그 type입니다. 그리고 왼쪽 변수의 type이 오른쪽 식의 type과 같아야만 올바른 대입문입니다.</p>
+<ul>
+  <li><code>actual_type</code> — &lt;var&gt;와 &lt;expr&gt;의 synthesized attribute. 변수에서는 intrinsic이고, 식에서는 자식의 actual_type으로 계산합니다.</li>
+  <li><code>expected_type</code> — &lt;expr&gt;의 inherited attribute. 왼쪽 변수의 type으로 정해지는, 식에 기대하는 type입니다.</li>
+</ul>
+<pre>1. Syntax rule:   &lt;assign&gt; → &lt;var&gt; = &lt;expr&gt;
+   Semantic rule: &lt;expr&gt;.expected_type ← &lt;var&gt;.actual_type
+2. Syntax rule:   &lt;expr&gt; → &lt;var&gt;[2] + &lt;var&gt;[3]
+   Semantic rule: &lt;expr&gt;.actual_type ←
+                    if (&lt;var&gt;[2].actual_type = int) and (&lt;var&gt;[3].actual_type = int)
+                    then int else real end if
+   Predicate:     &lt;expr&gt;.actual_type == &lt;expr&gt;.expected_type
+3. Syntax rule:   &lt;expr&gt; → &lt;var&gt;
+   Semantic rule: &lt;expr&gt;.actual_type ← &lt;var&gt;.actual_type
+   Predicate:     &lt;expr&gt;.actual_type == &lt;expr&gt;.expected_type
+4. Syntax rule:   &lt;var&gt; → A | B | C
+   Semantic rule: &lt;var&gt;.actual_type ← look-up(&lt;var&gt;.string)</pre>
+<p><code>look-up</code>은 symbol table에서 변수 이름을 찾아 type을 돌려줍니다.</p>
+
+<h3>Attribute 값 계산</h3>
+<p>parse tree의 attribute를 계산하는 일을 <b>decorating</b>이라고도 합니다. attribute가 모두 inherited라면 뿌리에서 잎으로, 모두 synthesized라면 잎에서 뿌리로 한 방향으로 계산하면 됩니다. 이 grammar에는 둘이 섞여 있어서 한 방향으로는 안 되고, 계산할 수 있는 순서를 따라가야 합니다. <code>A = A + B</code>라면 왼쪽 &lt;var&gt;의 type을 찾고(Rule 4), 그것을 &lt;expr&gt;의 expected_type으로 내려 보내고(Rule 1), 오른쪽 두 &lt;var&gt;의 type을 찾고(Rule 4), 그것으로 &lt;expr&gt;의 actual_type을 계산한 뒤(Rule 2), 마지막에 predicate를 검사합니다. 아래 실습이 이 순서를 그대로 따릅니다.</p>
+<p>일반적인 attribute grammar에서 계산 순서를 정하는 일은 복잡해서, attribute 사이의 의존 관계를 dependency graph로 그려야 합니다.</p>
+
+<div class="widget">
+  <div class="widget-title">parse tree에 attribute 붙이기 (예제 3.6)</div>
+  <div class="widget-body">
+    <p class="hint">"다음"을 누르면 위의 순서대로 attribute가 하나씩 계산됩니다. 주황색 node가 이번에 값을 얻은 곳, 파란색 node가 그 값을 계산하는 데 쓰인 곳입니다. expected_type은 형제(&lt;var&gt;)에서 옆으로, actual_type은 자식에서 위로 흐르는 것을 보세요. symbol table의 type이나 문장을 바꾸면 predicate 결과가 달라집니다.</p>
+    <div id="w-attr"></div>
+  </div>
+</div>
+
+<h3>평가</h3>
+<p>static semantics 검사는 모든 compiler에 꼭 필요한 부분이고, attribute grammar라는 이름을 몰라도 compiler를 만드는 사람은 그 기본 생각을 쓸 수밖에 없습니다. 다만 실제 언어의 syntax와 static semantics 전체를 attribute grammar로 적으면 attribute와 규칙이 너무 많아져 쓰기도 읽기도 어렵고, 큰 parse tree에서 값을 계산하는 비용도 큽니다. 덜 형식적인 attribute grammar는 형식보다 compiler 완성에 관심이 있는 compiler 작성자에게 강력하고 흔한 도구입니다.</p>
+
+<div class="quiz" data-answer="2">
+  <p class="quiz-q">예제 3.6에서 <code>&lt;expr&gt;.expected_type</code>은 어떤 종류의 attribute이고, 값은 어디서 옵니까?</p>
+  <ol>
+    <li>synthesized attribute. 자식 &lt;var&gt;[2], &lt;var&gt;[3]에서 위로 올라온다.</li>
+    <li>intrinsic attribute. symbol table에서 바로 읽어 온다.</li>
+    <li>inherited attribute. 부모 &lt;assign&gt;의 규칙에서, 형제인 왼쪽 &lt;var&gt;의 actual_type을 받는다.</li>
+    <li>predicate function. 참 또는 거짓 값을 가진다.</li>
+  </ol>
+  <p class="quiz-explain">Rule 1의 <code>&lt;expr&gt;.expected_type ← &lt;var&gt;.actual_type</code>은 &lt;assign&gt; 규칙에 붙어 있고, 같은 RHS의 왼쪽 형제에서 값을 가져옵니다. 부모·형제에 의존하므로 inherited attribute입니다.</p>
+</div>
+
+<div class="quiz" data-answer="0">
+  <p class="quiz-q">symbol table에서 A는 <code>int</code>, B는 <code>real</code>, C는 <code>int</code>입니다. 예제 3.6의 predicate가 FALSE가 되는 문장은?</p>
+  <ol>
+    <li><code>A = B + C</code></li>
+    <li><code>A = C</code></li>
+    <li><code>B = A + B</code></li>
+    <li><code>A = C + C</code></li>
+  </ol>
+  <p class="quiz-explain"><code>B + C</code>는 피연산자 type이 달라서 actual_type이 <code>real</code>이 되는데, expected_type은 A의 type인 <code>int</code>입니다. 3번은 <code>A + B</code>가 <code>real</code>이고 B도 <code>real</code>이라 맞습니다. 위 실습에서 직접 확인해 볼 수 있습니다.</p>
+</div>
+</section>
+
+<section id="operational">
+<h2>7. Dynamic semantics와 operational semantics</h2>
+<p>이제 식, 문장, 프로그램 단위의 <b>의미</b>, 곧 <span class="term">dynamic semantics</span>를 적는 어려운 문제로 넘어갑니다. syntax에는 강력하고 자연스러운 표기가 있지만 dynamic semantics에는 널리 받아들여진 표기나 방법이 없습니다. 이 절부터 semantics라고 하면 dynamic semantics를 뜻합니다.</p>
+<p>그래도 형식적인 방법은 필요합니다. 프로그래머와 compiler 작성자는 구성 요소의 의미를 정확히 알아야 하고, 정확한 명세가 있으면 테스트 없이 프로그램의 정확성을 증명하거나 compiler가 정의대로 동작하는지 검증할 수 있으며, 도구가 compiler를 자동으로 만들 수도 있습니다. 설계자는 semantics를 적다가 설계의 모호함과 모순을 찾아내기도 합니다. 현실에서는 매뉴얼의 영어 설명에 기대는데, 그런 설명은 부정확하고 불완전하기 일쑤입니다. 형식 semantics를 정의에 포함한 몇 안 되는 언어인 Scheme(<a href="ch15.html">15장</a>)도 이 장의 방법과는 다른 방법을 씁니다.</p>
+
+<h3>Operational semantics</h3>
+<p><span class="term">operational semantics</span>는 문장이나 프로그램을 기계에서 실행했을 때의 효과로 의미를 설명합니다. 기계의 효과는 <b>state</b>(저장 장치에 든 값들의 모음)가 바뀌어 가는 순서로 봅니다. 새 언어를 배울 때 짧은 테스트 프로그램을 짜서 어떤 구성 요소가 어떻게 동작하는지 확인해 본 적이 있다면, 그것이 바로 operational semantics를 쓴 것입니다.</p>
+<p>하지만 기계어 한 단계의 state 변화는 너무 작고 많으며, 실제 컴퓨터의 저장 장치는 너무 크고 복잡합니다. 그래서 형식적인 operational semantics에는 이 목적으로 설계한 <b>중간 수준 언어</b>와 <b>이상적인 컴퓨터의 interpreter</b>를 씁니다.</p>
+<ul>
+  <li><span class="term">natural operational semantics</span> — 가장 높은 수준. 프로그램 전체를 실행한 최종 결과에 관심을 둡니다.</li>
+  <li><span class="term">structural operational semantics</span> — 가장 낮은 수준. 실행하는 동안 일어나는 state 변화의 순서 전체를 살펴 정확한 의미를 정합니다.</li>
+</ul>
+<p>먼저 중간 언어를 설계합니다. 가장 중요한 성질은 <b>명료함</b>입니다. 모든 구성 요소의 의미가 분명하고 모호하지 않아야 합니다. natural operational semantics로 쓰려면 이 언어의 가상 기계(interpreter)도 만들어야 하고, 문장 하나의 의미만 필요하다면(structural) 중간 코드를 눈으로 살펴보는 것으로 충분합니다. 이런 방법은 교과서와 매뉴얼에서 흔히 씁니다. C의 <code>for</code> 문을 더 단순한 문장으로 설명하면 다음과 같습니다.</p>
+<div class="cols">
+<div><pre>C 문장
+for (expr1; expr2; expr3) {
+  . . .
+}</pre></div>
+<div><pre>의미
+      expr1;
+loop: if expr2 == 0 goto out
+      . . .
+      expr3;
+      goto loop
+out:  . . .</pre></div>
+</div>
+<p>이 설명을 읽는 사람이 곧 가상 컴퓨터이고, 명령을 올바르게 "실행"하고 그 효과를 알아볼 수 있다고 가정합니다. 형식적인 중간 언어는 보통 사람보다 가상 기계에 편하도록 아주 추상적으로 만들지만, 사람이 읽기 좋은 예를 들면 단순한 제어문을 설명하는 데에는 다음 문장들로 충분합니다.</p>
+<pre>ident = var
+ident = ident + 1
+ident = ident - 1
+goto label
+if var relop var goto label</pre>
+<p>relop은 관계 연산자 중 하나, ident는 식별자, var는 식별자나 상수입니다. 여기에 <code>ident = var bin_op var</code>와 <code>ident = un_op var</code>를 더하면 더 일반적인 산술식과 대입문도 설명할 수 있고, 명령 몇 개를 더하면 배열, 레코드, pointer, subprogram까지 설명할 수 있습니다. 여러 데이터 type과 자동 형 변환이 있으면 물론 복잡해집니다. <a href="ch08.html">8장</a>에서는 이 중간 언어로 여러 제어문의 의미를 설명합니다.</p>
+<p>형식적인 operational semantics를 처음 크게 쓴 것은 PL/I의 semantics를 정의한 VDL(Vienna Definition Language)입니다. 하지만 그 설명은 너무 복잡해서 실용적으로는 쓸모가 없었습니다. operational semantics는 단순하고 비형식적으로 유지하는 한 사용자와 구현자 모두에게 효과적입니다. 다만 수학이 아니라 더 낮은 수준의 프로그래밍 언어에 기대기 때문에, 개념이 돌고 돌아 자기 자신으로 정의되는 순환이 생길 수 있습니다. 다음 두 방법은 수학과 논리에 바탕을 두어 훨씬 형식적입니다.</p>
+</section>
+
+<section id="denotational">
+<h2>8. Denotational semantics</h2>
+<p><span class="term">denotational semantics</span>는 프로그램의 의미를 기술하는 형식적 방법 중 가장 엄밀하고 널리 알려진 것으로, 재귀 함수 이론에 바탕을 둡니다. 언어의 각 구성 요소마다 <b>수학적 객체</b>와, 그 구성 요소의 실례를 수학적 객체로 보내는 <b>함수</b>를 정의합니다. 수학적 객체는 다루는 엄밀한 방법이 있지만 프로그래밍 언어 구성 요소는 그렇지 않다는 데서 나온 생각입니다. 어려운 점은 객체와 사상 함수를 만드는 일입니다. 수학적 객체가 대응하는 구문의 의미를 <b>나타낸다</b>(denote)고 해서 denotational이라는 이름이 붙었습니다.</p>
+<p>사상 함수의 정의역은 syntax 구조의 모음이라 <span class="term">syntactic domain</span>, 치역은 <span class="term">semantic domain</span>이라고 부릅니다. operational semantics는 구성 요소를 더 단순한 프로그래밍 언어 구성 요소로 번역하지만, denotational semantics는 수학적 객체(집합이나, 더 흔히는 함수)로 사상하고 계산의 단계별 과정은 모델링하지 않습니다.</p>
+
+<h3>이진수 표기의 의미</h3>
+<p>이진수를 나타내는 문자열로 방법을 소개합니다.</p>
+<pre>&lt;bin_num&gt; → '0' | '1' | &lt;bin_num&gt; '0' | &lt;bin_num&gt; '1'</pre>
+<p>작은따옴표는 이것이 수학의 숫자가 아니라 <b>글자</b>임을 나타냅니다. ASCII 숫자 글자와 수학적 숫자의 관계와 같습니다. syntactic domain은 이진수 문자열 전체이고, semantic domain은 음이 아닌 정수의 집합 N입니다. RHS가 terminal 하나인 규칙에는 의미를 바로 붙이고, nonterminal이 들어간 규칙에는 RHS의 의미로 LHS의 의미를 계산하는 함수를 붙입니다. parse tree를 아래에서 위로 계산한다고 보면 RHS의 nonterminal에는 이미 의미가 붙어 있습니다.</p>
+<pre>M<sub>bin</sub>('0') = 0
+M<sub>bin</sub>('1') = 1
+M<sub>bin</sub>(&lt;bin_num&gt; '0') = 2 * M<sub>bin</sub>(&lt;bin_num&gt;)
+M<sub>bin</sub>(&lt;bin_num&gt; '1') = 2 * M<sub>bin</sub>(&lt;bin_num&gt;) + 1</pre>
+<p>이 의미(denoted object)를 parse tree의 node에 붙일 수 있습니다. syntax 구조가 구체적인 의미를 가진 수학적 객체로 사상되는 이런 방식을 syntax-directed semantics라고 합니다. 십진수도 똑같이 <code>M<sub>dec</sub>(&lt;dec_num&gt; 'd') = 10 * M<sub>dec</sub>(&lt;dec_num&gt;) + d</code>로 정의합니다.</p>
+
+<h3>프로그램의 state</h3>
+<p>operational semantics가 기계의 state를 쓴다면, denotational semantics는 더 단순하게 <b>프로그램 변수들의 값</b>만으로 state를 정의합니다. 핵심 차이는 operational semantics의 state 변화는 어떤 프로그래밍 언어로 적은 알고리즘으로 정의되고, denotational semantics의 state 변화는 수학 함수로 정의된다는 점입니다.</p>
+<pre>s = {&lt;i<sub>1</sub>, v<sub>1</sub>&gt;, &lt;i<sub>2</sub>, v<sub>2</sub>&gt;, …, &lt;i<sub>n</sub>, v<sub>n</sub>&gt;}</pre>
+<p>i는 변수 이름, v는 그 값이고, 값은 아직 정해지지 않았다는 뜻의 <code>undef</code>일 수도 있습니다. <code>VARMAP(i<sub>j</sub>, s)</code>는 state s에서 i<sub>j</sub>와 짝지어진 값 v<sub>j</sub>입니다. 대부분의 의미 함수는 state를 state로 보내지만, 식처럼 값으로 보내는 것도 있습니다.</p>
+
+<h3>식, 대입문, 반복문</h3>
+<p>부작용이 없고 연산자가 <code>+</code>나 <code>*</code> 하나뿐인 단순한 식의 의미 함수 <code>M<sub>e</sub>(&lt;expr&gt;, s)</code>는 semantic domain Z ∪ {error}로 값을 보냅니다(수학 함수 정의는 대입과 구별하려고 <code>Δ=</code>로 씁니다). 숫자면 M<sub>dec</sub>로 값을 구하고, 변수면 <code>VARMAP</code>이 <code>undef</code>일 때 error, 아니면 그 값입니다. 이항식이면 두 피연산자 중 하나라도 undef일 때 error, 아니면 두 값을 더하거나 곱합니다.</p>
+<p>대입문은 식을 계산한 뒤 대상 변수를 그 값으로 바꾸므로 state를 state로 보냅니다. <code>M<sub>a</sub>(x = E, s)</code>는 <code>M<sub>e</sub>(E, s)</code>가 error면 error이고, 아니면 새 state s′입니다. s′에서 이름이 x인 변수의 값은 <code>M<sub>e</sub>(E, s)</code>이고 나머지는 <code>VARMAP(i<sub>j</sub>, s)</code> 그대로입니다. 이때 <code>i<sub>j</sub> == x</code>는 값이 아니라 <b>이름</b>을 비교합니다.</p>
+<p>논리적 사전 검사 반복문(while)의 의미는 보기보다 단순합니다. 문장 목록을 state로 보내는 M<sub>sl</sub>과 Boolean 식을 Boolean 값으로 보내는 M<sub>b</sub>가 있다고 가정합니다.</p>
+<pre>M<sub>l</sub>(while B do L, s) Δ= if M<sub>b</sub>(B, s) == undef then error
+                       else if M<sub>b</sub>(B, s) == false then s
+                       else if M<sub>sl</sub>(L, s) == error then error
+                       else M<sub>l</sub>(while B do L, M<sub>sl</sub>(L, s))</pre>
+<p>반복의 의미는 본문을 정해진 횟수만큼 실행한 뒤의 변수 값입니다. 반복이 <b>재귀</b>로 바뀌었는데, 재귀는 반복보다 수학적으로 엄밀하게 기술하기 쉽습니다. 실제 반복문처럼 이 정의도 끝나지 않아서 아무것도 계산하지 못할 수 있습니다.</p>
+
+<div class="widget">
+  <div class="widget-title">같은 반복, 두 가지 의미 기술</div>
+  <div class="widget-body">
+    <p class="hint">첫 탭은 for 문을 중간 언어로 풀어 가상 기계에서 한 문장씩 실행합니다(operational). 둘째 탭은 같은 반복을 while로 쓰고 M<sub>l</sub>이 state를 받아 자기 자신을 다시 부르는 과정을 보여 줍니다(denotational). 셋째 탭은 이진수·십진수 문자열의 parse tree에 M<sub>bin</sub>, M<sub>dec</sub> 값을 붙입니다.</p>
+    <div id="w-sem"></div>
+  </div>
+</div>
+
+<h3>평가</h3>
+<p>다른 구문 요소에도 객체와 함수를 정의할 수 있고, 언어 전체에 대해 완성하면 프로그램 전체의 의미를 정할 수 있습니다. denotational 설명으로 compiler를 자동 생성하려는 연구도 많았는데, 가능하다는 것은 보였지만 쓸 만한 compiler를 만드는 수준까지는 가지 못했습니다. 설계 보조 도구로도 쓸 수 있습니다. denotational 설명이 복잡한 문장은 사용자도 이해하기 어려울 수 있으니 다른 설계를 고려하라는 신호가 됩니다. 복잡해서 언어 사용자에게는 별 도움이 안 되지만, 언어를 간결하게 기술하는 훌륭한 방법입니다. 보통 Scott과 Strachey(1971)의 이름과 함께 언급되지만, 생각 자체는 19세기의 Frege(1892)까지 거슬러 올라갑니다.</p>
+
+<div class="quiz" data-answer="0">
+  <p class="quiz-q">M<sub>bin</sub>의 정의를 따라 <code>'1011'</code>의 의미를 계산하면?</p>
+  <ol>
+    <li>11</li>
+    <li>13</li>
+    <li>1011</li>
+    <li>7</li>
+  </ol>
+  <p class="quiz-explain">parse tree를 아래에서 위로: M('1') = 1, M('10') = 2·1 = 2, M('101') = 2·2 + 1 = 5, M('1011') = 2·5 + 1 = 11. 1011은 문자열(syntactic domain)이고 11은 그 의미(semantic domain의 수)입니다.</p>
+</div>
+</section>
+
+<section id="axiomatic">
+<h2>9. Axiomatic semantics</h2>
+<p><span class="term">axiomatic semantics</span>는 수학 논리에 바탕을 두어 이런 이름이 붙었고, 이 장에서 가장 추상적인 방법입니다. 프로그램의 의미를 직접 정하는 대신 프로그램에 대해 <b>무엇을 증명할 수 있는가</b>를 정합니다. 기계나 프로그램의 state, state 변화 모델이 없고, 의미는 실행할 때마다 같은 변수와 상수 사이의 관계로 표현됩니다. 프로그램 검증과 semantics 명세의 두 용도가 있는데, 여기서는 프로그램 정확성 증명을 중심으로 봅니다.</p>
+
+<h3>Assertion과 weakest precondition</h3>
+<p>axiomatic semantics에서 쓰는 논리식을 <span class="term">assertion</span>(predicate)이라고 합니다. 문장 바로 앞의 assertion은 그 지점에서 변수들이 만족하는 조건이고 <span class="term">precondition</span>, 바로 뒤의 assertion은 실행 후의 새 조건이고 <span class="term">postcondition</span>입니다. 이웃한 두 문장에서는 앞 문장의 postcondition이 뒤 문장의 precondition이 됩니다. 표기는 predicate calculus를 씁니다. 여기서는 postcondition에서 precondition을 계산하는 방향으로 보고, 모든 변수는 정수라고 가정합니다.</p>
+<pre>sum = 2 * x + 1 {sum &gt; 1}</pre>
+<p>assertion은 중괄호로 감싸 문장과 구별합니다. 이 문장의 precondition으로 {x &gt; 10}, {x &gt; 50}, {x &gt; 1000}이 모두 가능하지만, 그중 가장 제약이 적은 것은 {x &gt; 0}입니다. postcondition을 보장하는 precondition 중 가장 덜 제한적인 것을 <span class="term">weakest precondition</span>이라고 합니다.</p>
+<p>모든 종류의 문장에 대해 가장 일반적인 postcondition으로부터 weakest precondition을 계산할 수 있다면, 그 계산 과정이 곧 언어의 semantics를 간결하게 기술한 것이 되고 프로그램 증명도 가능해집니다. 증명은 프로그램이 내야 할 결과를 마지막 문장의 postcondition으로 두고 거꾸로 올라갑니다. 첫 문장까지 올라왔을 때의 precondition이 프로그램의 입력 명세에서 따라 나오면 프로그램이 올바르다는 것이 증명됩니다.</p>
+<p><span class="term">inference rule</span>은 다른 assertion이 참이면 어떤 assertion이 참이라고 추론하는 규칙으로, 위쪽(antecedent) S<sub>1</sub>, …, S<sub>n</sub>이 모두 참이면 아래쪽(consequent) S가 참이라는 뜻입니다. <span class="term">axiom</span>은 참이라고 가정하는 논리 문장, 곧 antecedent가 없는 inference rule입니다. 언어의 모든 문장 종류에 axiom이나 inference rule이 하나씩 있어야 합니다.</p>
+
+<h3>대입문: assignment axiom</h3>
+<p>대입문 <code>x = E</code>와 postcondition Q가 있으면 weakest precondition P는 <b>Q에 나오는 x를 모두 E로 바꾼 것</b>입니다. 이것을 Q<sub>x→E</sub>로 적고, 문장 표기는 <code>{Q<sub>x→E</sub>} x = E {Q}</code>입니다.</p>
+<pre>a = b / 2 - 1 {a &lt; 10}    →  b / 2 - 1 &lt; 10  →  {b &lt; 22}
+x = 2 * y - 3 {x &gt; 25}    →  2 * y - 3 &gt; 25  →  {y &gt; 14}
+x = x + y - 3 {x &gt; 10}    →  x + y - 3 &gt; 10  →  {y &gt; 13 - x}</pre>
+<p>세 번째 예처럼 대입의 왼쪽 변수가 오른쪽에 나와도 계산 방법은 같습니다. 이 axiom은 <b>부작용이 없을 때만</b> 옳습니다. 대상 외의 다른 변수를 바꾸는 대입문에는 쓸 수 없습니다.</p>
+<p>precondition과 postcondition이 주어진 문장은 하나의 정리로 볼 수 있습니다. axiom으로 계산한 precondition이 주어진 것과 같으면 증명된 것입니다. <code>{x &gt; 3} x = x - 3 {x &gt; 0}</code>은 axiom이 바로 {x &gt; 3}을 내므로 증명됩니다. 그런데 <code>{x &gt; 5} x = x - 3 {x &gt; 0}</code>은 어떨까요? {x &gt; 5}가 {x &gt; 3}을 함축하는 것은 분명하지만, 이것을 증명에 쓰려면 <span class="term">rule of consequence</span>가 필요합니다.</p>
+<pre>{P} S {Q},  P′ ⇒ P,  Q ⇒ Q′
+───────────────────────────
+        {P′} S {Q′}</pre>
+<p>postcondition은 언제든 약하게, precondition은 언제든 강하게 바꿔도 된다는 뜻입니다.</p>
+
+<h3>문장의 나열, 선택문</h3>
+<p>문장 나열의 precondition은 문장 종류에 따라 달라지므로 axiom이 아니라 inference rule로만 적을 수 있습니다.</p>
+<pre>{P1} S1 {P2},  {P2} S2 {P3}
+───────────────────────────
+     {P1} S1; S2 {P3}</pre>
+<p>둘째 문장의 precondition을 먼저 계산하고, 그것을 첫 문장의 postcondition으로 써서 다시 precondition을 계산합니다. 두 문장이 대입문 <code>x1 = E1</code>, <code>x2 = E2</code>이면 weakest precondition은 <code>{(P3<sub>x2→E2</sub>)<sub>x1→E1</sub>}</code>입니다. 예를 들어 <code>y = 3 * x + 1; x = y + 3; {x &lt; 10}</code>에서 둘째 문장의 precondition은 y &lt; 7이고, 이것으로 첫 문장을 계산하면 3 * x + 1 &lt; 7, 곧 {x &lt; 2}입니다.</p>
+<p>선택문 <code>if B then S1 else S2</code>(else가 있는 것만)의 규칙은 다음과 같습니다.</p>
+<pre>{B and P} S1 {Q},  {(not B) and P} S2 {Q}
+─────────────────────────────────────────
+      {P} if B then S1 else S2 {Q}</pre>
+<p>조건이 참일 때와 거짓일 때를 모두 증명해야 하고, 두 경우에 함께 쓸 수 있는 precondition P가 필요합니다. <code>if x &gt; 0 then y = y - 1 else y = y + 1</code>, Q = {y &gt; 0}이면 then 절에서 {y &gt; 1}, else 절에서 {y &gt; -1}이 나옵니다. {y &gt; 1} ⇒ {y &gt; -1}이므로 rule of consequence로 {y &gt; 1}을 선택문 전체의 precondition으로 쓸 수 있습니다.</p>
+
+<div class="widget">
+  <div class="widget-title">Weakest precondition 계산기</div>
+  <div class="widget-body">
+    <p class="hint">대입문(여러 개면 순서대로)과 postcondition을 넣으면 마지막 문장부터 거꾸로 assignment axiom을 적용합니다. 식은 정수와 변수의 <code>+ - * /</code>, 관계는 <code>&lt; &lt;= &gt; &gt;= = &lt;&gt;</code>, 여러 조건은 <code>AND</code>로 잇습니다. 결과는 변수 항을 왼쪽으로 모아 정리해 보여 줍니다(책의 {y &gt; 13 - x}는 여기서 {x + y &gt; 13}으로 나옵니다). precondition P를 적으면 P ⇒ wp가 성립하는지 작은 정수 범위에서 확인합니다.</p>
+    <div id="w-wp"></div>
+  </div>
+</div>
+
+<div class="quiz" data-answer="1">
+  <p class="quiz-q"><code>x = 3 * y + 2 {x &gt; 11}</code>의 weakest precondition은?</p>
+  <ol>
+    <li>{x &gt; 11}</li>
+    <li>{y &gt; 3}</li>
+    <li>{y &gt; 13/3}</li>
+    <li>{3 * y &gt; 11}</li>
+  </ol>
+  <p class="quiz-explain">postcondition의 x를 <code>3 * y + 2</code>로 바꾸면 3 * y + 2 &gt; 11, 곧 3 * y &gt; 9, y &gt; 3입니다. 계산기에서 직접 확인해 보세요.</p>
+</div>
+
+<h3>반복문과 loop invariant</h3>
+<p>while 문의 weakest precondition은 반복 횟수를 미리 알 수 없어서 나열보다 훨씬 어렵습니다(횟수를 알면 펼쳐서 나열로 다룹니다). 모든 양의 정수에 대한 정리를 귀납법으로 증명하는 것과 비슷한데, 귀납 가설에 해당하는 것이 <span class="term">loop invariant</span>입니다.</p>
+<pre>    {I and B} S {I}
+────────────────────────────────────
+{I} while B do S end {I and (not B)}</pre>
+<p>규칙은 단순해 보이지만 알맞은 I를 찾는 것이 어렵습니다. <code>{P} while B do S end {Q}</code>를 증명하려면 다음 네 가지가 모두 성립해야 합니다.</p>
+<ol>
+  <li>P ⇒ I — precondition이 invariant를 보장한다.</li>
+  <li>{I and B} S {I} — 조건 검사와 본문 실행이 invariant를 깨지 않는다(그래서 invariant).</li>
+  <li>(I and (not B)) ⇒ Q — 반복이 끝났을 때 invariant가 postcondition을 보장한다.</li>
+  <li>반복이 끝난다.</li>
+</ol>
+<p>invariant를 찾는 한 가지 방법은 반복 횟수 0, 1, 2, …에 대한 precondition을 계산해 보고 규칙을 찾는 것입니다. wp를 함수 <code>wp(statement, postcondition) = precondition</code>으로 보면 편한데, assertion을 받아 assertion을 돌려주므로 <span class="term">predicate transformer</span>라고도 부릅니다. <code>while y &lt;&gt; x do y = y + 1 end {y = x}</code>에서는 다음과 같습니다(assertion 안의 <code>=</code>는 같다는 뜻이고 밖의 <code>=</code>는 대입입니다).</p>
+<pre>0회: {y = x}
+1회: wp(y = y + 1, {y = x})     = {y + 1 = x}     = {y = x - 1}
+2회: wp(y = y + 1, {y = x - 1}) = {y + 1 = x - 1} = {y = x - 2}
+3회: wp(y = y + 1, {y = x - 2}) = {y + 1 = x - 2} = {y = x - 3}</pre>
+<p>한 번 이상이면 {y &lt; x}, 0회까지 합치면 {y &lt;= x}이고, 이것을 invariant이자 precondition P로 씁니다. 네 조건을 확인하면, P = I이므로 1번은 당연합니다. 2번은 <code>y = y + 1 {y &lt;= x}</code>에서 {y + 1 &lt;= x}, 곧 {y &lt; x}가 나오고 {y &lt;= x and y &lt;&gt; x}가 이를 함축합니다. 3번은 {(y &lt;= x) and (y = x)} ⇒ {y = x}로 참입니다. 4번은 x, y가 정수이고 y가 x보다 크지 않은 채 하나씩 커지므로 언젠가 같아져 끝납니다. (계산기의 "반복문 본문 3번 펼치기" 예제가 이 계산입니다.)</p>
+<p>이 방법이 늘 weakest precondition을 주지는 않습니다. <code>while s &gt; 1 do s = s / 2 end {s = 1}</code>에서는 0, 1, 2, 3회에 {s = 1}, {s = 2}, {s = 4}, {s = 8}이 나와 invariant로 "s는 음이 아닌 2의 거듭제곱"을 얻지만, 실제로는 훨씬 넓은 {s &gt; 1}로도 증명이 됩니다. rule of consequence 덕분에 weakest보다 강한 precondition을 써도 증명은 유효합니다.</p>
+<p>invariant는 postcondition을 약하게 한 것이면서 반복의 precondition입니다. 반복 전에 만족될 만큼 약해야 하고, 종료 조건과 합쳤을 때 postcondition을 강제할 만큼 강해야 합니다. 종료 증명이 어려워서 생략하는 일이 많은데, 종료까지 보이면 <span class="term">total correctness</span>, 종료를 빼고 나머지만 보이면 <span class="term">partial correctness</span>라고 합니다.</p>
+
+<h3>프로그램 증명 예</h3>
+<p>두 변수의 값을 맞바꾸는 프로그램입니다.</p>
+<pre>{x = A AND y = B}
+t = x;
+x = y;
+y = t;
+{x = B AND y = A}</pre>
+<p>마지막 문장에 axiom을 적용하면 {x = B AND t = A}, 가운데 문장에서 {y = B AND t = A}, 첫 문장에서 {y = B AND x = A}가 나옵니다. AND는 대칭이므로 주어진 precondition과 같고, 증명이 끝납니다.</p>
+<p>factorial 프로그램은 앞의 방법으로 invariant를 찾을 수 없어서 코드를 살펴보는 궁리가 필요합니다.</p>
+<pre>{n &gt;= 0}
+count = n;
+fact = 1;
+while count &lt;&gt; 0 do
+  fact = fact * count;
+  count = count - 1;
+end
+{fact = n!}</pre>
+<p>이 반복은 마지막 곱셈부터 하므로 <code>I = (fact = (count + 1) * … * n) AND (count &gt;= 0)</code>을 invariant로 둡니다. I and B는 본문의 precondition을 함축하고, count = 0이면 I가 곧 factorial의 정의라 Q가 나옵니다. I를 앞의 두 대입문에 거꾸로 적용하면 <code>((n + 1) * … * n = 1) AND (n &gt;= 0)</code>인데, 왼쪽은 빈 곱이라 참이고 오른쪽은 주어진 precondition 그대로입니다.</p>
+
+<h3>평가</h3>
+<p>axiomatic 방법으로 언어 전체의 semantics를 정의하려면 모든 문장 종류에 axiom이나 inference rule이 있어야 하는데, 몇몇 문장은 그것을 만들기가 어렵습니다. axiom을 쓸 수 있는 문장만 넣어 언어를 설계하는 방법도 있지만, 그러면 유용한 문장을 빼야 합니다. axiomatic semantics는 프로그램 정확성 연구의 강력한 도구이고, 프로그램을 만들 때와 그 뒤에 추론하는 훌륭한 틀이지만, 언어 사용자나 compiler 작성자에게 의미를 설명하는 데에는 쓸모가 매우 제한적입니다.</p>
+
+<div class="quiz" data-answer="3">
+  <p class="quiz-q">while 문 증명에서 P ⇒ I, {I and B} S {I}, (I and not B) ⇒ Q는 보였지만 반복이 끝난다는 것은 보이지 못했습니다. 이 증명은 무엇이라고 부릅니까?</p>
+  <ol>
+    <li>total correctness</li>
+    <li>weakest precondition</li>
+    <li>rule of consequence</li>
+    <li>partial correctness</li>
+  </ol>
+  <p class="quiz-explain">종료까지 보여야 total correctness이고, 종료를 보장하지 못한 채 나머지 조건만 만족하면 partial correctness입니다. 종료 증명이 어려워서 실제로 자주 생략됩니다.</p>
+</div>
+</section>
+
+<section id="summary">
+<h2>핵심 정리</h2>
+<ul class="summary">
+  <li><b>Syntax와 semantics</b> — syntax는 모양, semantics는 의미입니다. syntax에는 BNF라는 표준 표기가 있지만 semantics에는 아직 없습니다.</li>
+  <li><b>Lexeme과 token</b> — lexeme은 가장 작은 syntax 단위의 실제 글자열이고, token은 lexeme의 범주입니다. language는 recognizer나 generator로 정의할 수 있습니다.</li>
+  <li><b>BNF</b> — nonterminal(abstraction)과 terminal로 규칙을 적는 metalanguage로, context-free grammar와 거의 같습니다. 목록은 재귀로 나타냅니다.</li>
+  <li><b>Derivation과 parse tree</b> — start symbol에서 규칙을 적용해 sentence를 만듭니다. leftmost든 rightmost든 같은 parse tree를 나타낼 수 있습니다.</li>
+  <li><b>Ambiguity</b> — 한 문장에 parse tree가 둘 이상이면 ambiguous합니다. 우선순위는 연산자마다 다른 nonterminal 층으로, 왼쪽 결합은 left recursion으로, 오른쪽 결합은 right recursion으로 나타냅니다. dangling else는 matched/unmatched로 나눠 해결합니다.</li>
+  <li><b>EBNF</b> — <code>[ ]</code> 선택, <code>{ }</code> 반복, <code>( | )</code> 택일. 표현력은 BNF와 같고 읽기·쓰기만 편해집니다.</li>
+  <li><b>Attribute grammar</b> — grammar에 attribute, semantic function, predicate를 더해 static semantics(type 규칙 등)를 기술합니다. synthesized는 위로, inherited는 아래·옆으로 흐릅니다.</li>
+  <li><b>Operational semantics</b> — 이상적인 기계에서 중간 언어를 실행했을 때의 state 변화로 의미를 설명합니다.</li>
+  <li><b>Denotational semantics</b> — 구문을 수학적 객체로 보내는 재귀 함수로 의미를 정의합니다. 반복은 재귀가 됩니다.</li>
+  <li><b>Axiomatic semantics</b> — precondition과 postcondition으로 의미를 정합니다. 대입은 Q<sub>x→E</sub>, 나열·선택·반복은 inference rule로 다루고, 반복에는 loop invariant가 필요합니다.</li>
+</ul>
+</section>
+
+</main>
+<script src="assets/ch03.js"></script>
+</body>
+</html>

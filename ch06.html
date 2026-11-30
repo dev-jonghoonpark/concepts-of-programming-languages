@@ -1,0 +1,489 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>6장 · Data Types — PL Lab</title>
+<link rel="stylesheet" href="assets/style.css">
+<script src="assets/app.js"></script>
+<style>
+  /* 6장 전용: 배열 격자, 메모리 줄, 바이트 칸, 입력 묶음 */
+  .arr-grid { display: inline-grid; gap: 3px; }
+  .arr-cell { min-width: 52px; padding: 4px 4px; text-align: center; font-family: var(--mono); font-size: 12.5px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); cursor: pointer; line-height: 1.3; }
+  .arr-cell small { display: block; color: var(--ink-3); font-size: 10.5px; }
+  .arr-cell.on { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); font-weight: 700; }
+  .arr-cell.before { background: var(--blue-soft); border-color: var(--blue); }
+  .arr-head { font-family: var(--mono); font-size: 11px; color: var(--ink-3); text-align: center; align-self: center; }
+  .mem-strip { display: flex; gap: 2px; overflow-x: auto; padding: 4px 0 6px; }
+  .mem-strip > div { flex: none; min-width: 46px; text-align: center; font-family: var(--mono); font-size: 11.5px; border: 1px solid var(--line); border-radius: 5px; padding: 2px 3px; background: var(--surface); line-height: 1.35; }
+  .mem-strip > div small { display: block; color: var(--ink-3); font-size: 10px; }
+  .mem-strip > div.on { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); font-weight: 700; }
+  .mem-strip > div.before { background: var(--blue-soft); border-color: var(--blue); }
+  .inputs { display: flex; flex-wrap: wrap; gap: 8px 14px; margin-bottom: 12px; }
+  .inputs label { font-size: 13.5px; color: var(--ink-2); display: inline-flex; align-items: center; gap: 5px; }
+  .inputs input[type="number"] { width: 70px; }
+  .formula { font-family: var(--mono); font-size: 13.5px; background: var(--code-bg); border-radius: 8px; padding: 8px 12px; overflow-x: auto; white-space: pre; margin: 8px 0; }
+  .bytes { display: flex; gap: 3px; flex-wrap: wrap; margin: 6px 0; }
+  .bytes > div { font-family: var(--mono); font-size: 12px; border: 1px solid var(--line); border-radius: 5px; padding: 3px 6px; background: var(--surface); text-align: center; line-height: 1.3; }
+  .bytes > div small { display: block; font-size: 10px; color: var(--ink-3); }
+  .bytes > div.f1 { background: var(--blue-soft); border-color: var(--blue); }
+  .bytes > div.f2 { background: var(--green-soft); border-color: var(--green); }
+  .bytes > div.f3 { background: var(--yellow-soft); border-color: var(--yellow); }
+  .bytes > div.f4 { background: var(--purple-soft); border-color: var(--purple); }
+  .bytes > div.tag { background: var(--accent-soft); border-color: var(--accent); }
+  .bucket { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; border-bottom: 1px dashed var(--line); padding: 4px 0; font-size: 13px; }
+  .bucket .idx { font-family: var(--mono); color: var(--ink-3); width: 54px; flex: none; }
+  .fa-scroll { overflow-x: auto; }
+  .widget svg .lbl { font-size: 12px; }
+  .widget svg .small-t { font-size: 10.5px; fill: var(--ink-3); }
+  .widget svg text.red { fill: var(--red); font-weight: 700; }
+  .widget svg text.green { fill: var(--green); font-weight: 700; }
+  .widget svg .edge.red { stroke: var(--red); stroke-dasharray: 5 3; }
+  .widget svg .edge.dim { stroke: var(--line); }
+  .widget svg .node.dead { fill: var(--surface-2); stroke: var(--ink-3); stroke-dasharray: 4 3; }
+  .verdict { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); }
+</style>
+</head>
+<body data-chapter="6">
+<main>
+
+<header class="chapter-head">
+  <p class="eyebrow">Chapter 6 · Data Types</p>
+  <h1>Data Types</h1>
+  <p class="lead">프로그램은 데이터를 다루어 결과를 냅니다. 언어가 제공하는 data type이 문제 영역의 대상과 얼마나 잘 맞는지가 프로그램 작성의 쉽고 어려움을 크게 좌우합니다. 이 장은 primitive type에서 배열·레코드·union·pointer까지 각 type의 설계 문제와 구현 방법을 살펴보고, type checking과 type equivalence로 마무리합니다.</p>
+  <div class="objectives">
+    <h4>이 장을 마치면</h4>
+    <ul>
+      <li>primitive type, 문자열, enumeration type의 설계 선택과 그 장단점을 설명할 수 있습니다.</li>
+      <li>배열의 네 범주를 구분하고, row-major·column-major 배치에서 원소 주소를 access function으로 계산할 수 있습니다.</li>
+      <li>record, tuple, list, union의 차이와 구현 방식을 말할 수 있고, free union이 왜 위험한지 설명할 수 있습니다.</li>
+      <li>dangling pointer와 lost heap-dynamic variable이 생기는 과정, tombstone·locks-and-keys, reference counting·mark-sweep의 동작을 따라갈 수 있습니다.</li>
+      <li>strong typing의 의미를 알고, name type equivalence와 structure type equivalence로 두 type이 같은지 판단할 수 있습니다.</li>
+    </ul>
+  </div>
+</header>
+
+<section id="intro">
+<h2>1. 들어가며</h2>
+<p><span class="term">data type</span>은 데이터 값의 모음과 그 값에 미리 정의된 연산의 집합입니다. 초기 언어에서는 몇 안 되는 기본 자료구조로 모든 것을 표현해야 했습니다. 90년 이전 Fortran에서는 linked list와 binary tree도 배열로 만들었습니다. COBOL은 decimal 값의 정밀도를 지정하고 레코드 type을 제공하면서 첫걸음을 뗐고, PL/I는 많은 type을 넣는 쪽을 택했습니다. ALGOL 68은 기본 type 몇 개와 유연한 구조 정의 연산자 몇 개만 주고 프로그래머가 필요한 구조를 직접 설계하게 했습니다. data type 설계에서 가장 중요한 진전 중 하나입니다.</p>
+<p><b>user-defined type</b>은 의미 있는 type 이름으로 readability를 높이고, 특정 용도의 변수를 type checking할 수 있게 하며, type 정의 한 곳만 고쳐 같은 범주 변수 전체의 type을 바꿀 수 있게 해 modifiability도 높입니다. 여기서 한 걸음 더 나아가면, type의 interface는 보이고 표현과 연산은 숨기는 <span class="term">abstract data type</span>이 됩니다(<a href="ch11.html">11장</a>).</p>
+<p>언어의 <span class="term">type system</span>은 각 식에 type을 연결하는 방법과 type equivalence·type compatibility 규칙을 정합니다. type system의 쓰임은 오류 검출(가장 실용적), 모듈 간 interface 일관성 검사를 통한 modularization 지원, 그리고 문서화입니다.</p>
+<p>배열·레코드 같은 구조 type은 <span class="term">type operator</span>(type constructor)로 만듭니다. C의 대괄호와 별표가 각각 배열과 pointer를 만드는 type operator입니다. 변수의 속성 모음을 <span class="term">descriptor</span>라고 하는데, 속성이 모두 static이면 compile time에만(symbol table 안에) 필요하고, dynamic 속성이 있으면 일부 또는 전부를 실행 중에도 유지해야 합니다.</p>
+</section>
+
+<section id="primitive">
+<h2>2. Primitive Data Types</h2>
+<p>다른 type으로 정의되지 않는 type을 <span class="term">primitive data type</span>이라고 합니다. 정수처럼 하드웨어를 그대로 반영하는 것도 있고, 약간의 소프트웨어 지원만 있으면 되는 것도 있습니다.</p>
+<div class="table-scroll">
+<table>
+  <tr><th style="width:17%">type</th><th>핵심</th></tr>
+  <tr><td><b>Integer</b></td><td>Java는 <code>byte</code>, <code>short</code>, <code>int</code>, <code>long</code> 네 가지 signed 정수를, C++와 C#은 unsigned 정수도 제공합니다. 음수는 대부분 <span class="term">twos complement</span>(양수의 비트를 뒤집고 1을 더함)로 저장하며 덧셈·뺄셈에 편리합니다. ones complement는 0의 표현이 둘이라는 단점이 있습니다. Python의 long 정수처럼 길이 제한이 없는, 하드웨어가 직접 지원하지 않는 정수도 있습니다.</td></tr>
+  <tr><td><b>Floating-point</b></td><td>실수를 근사합니다. π나 e는 물론, 10진수 0.1도 2진수로는 유한하게 표현할 수 없습니다(0.0001100110011…). 연산을 거치며 정확도도 떨어집니다. 대부분 IEEE 754 형식을 쓰며, 보통 4바이트 <code>float</code>와 그 두 배인 <code>double</code>을 둡니다. 표현 능력은 fraction 비트 수인 <span class="term">precision</span>과 지수 범위가 핵심인 <span class="term">range</span>로 정의합니다.</td></tr>
+  <tr><td><b>Complex</b></td><td>실수부와 허수부, 두 floating-point 값의 순서쌍입니다. Fortran, Python이 지원하며 Python은 <code>(7 + 3j)</code>처럼 씁니다.</td></tr>
+  <tr><td><b>Decimal</b></td><td>정해진 개수의 10진 숫자를 고정 소수점으로 저장합니다. COBOL의 핵심 type이며 C#, F#에도 있습니다. 0.1을 정확히 표현할 수 있지만 지수가 없어 범위가 좁고, 숫자마다 최소 4비트를 쓰는 <span class="term">BCD</span>(binary coded decimal)라 공간이 더 듭니다. 6자리 수가 BCD로는 24비트, 2진수로는 20비트입니다.</td></tr>
+  <tr><td><b>Boolean</b></td><td>값이 true와 false 둘뿐인 가장 단순한 type입니다. ALGOL 60이 도입했습니다. C89에는 없어서 0이 아니면 true로 쳤고, C99·C++은 Boolean type이 있지만 수치 식도 조건으로 쓸 수 있습니다. Java와 C#은 그렇지 않습니다. 1비트로 충분하지만 보통 접근이 효율적인 가장 작은 단위인 바이트에 저장합니다.</td></tr>
+  <tr><td><b>Character</b></td><td>문자는 숫자 코드로 저장합니다. 8비트 ASCII(0~127로 128자), 256자의 ISO 8859-1, 1991년의 16비트 UCS-2(흔히 Unicode, 처음 128자는 ASCII와 같음), 그리고 4바이트 UCS-4(UTF-32)가 있습니다. Java가 Unicode를 쓴 첫 대중 언어입니다. Python은 별도 문자 type 없이 길이 1인 문자열을 씁니다.</td></tr>
+</table>
+</div>
+<div class="quiz" data-answer="2">
+  <p class="quiz-q">decimal type이 floating-point보다 나은 점은?</p>
+  <ol>
+    <li>표현할 수 있는 값의 범위가 더 넓다.</li>
+    <li>같은 값을 더 적은 메모리로 저장한다.</li>
+    <li>제한된 범위 안에서 0.1 같은 10진 값을 정확히 저장한다.</li>
+    <li>모든 컴퓨터가 하드웨어로 지원한다.</li>
+  </ol>
+  <p class="quiz-explain">decimal은 10진 숫자를 BCD로 직접 저장하므로 0.1을 정확히 담습니다. 대신 지수가 없어 범위가 좁고 2진 표현보다 공간을 더 씁니다. 하드웨어 지원이 없으면 소프트웨어로 흉내 냅니다.</p>
+</div>
+</section>
+
+<section id="strings">
+<h2>3. Character String Types</h2>
+<p>문자열 type의 값은 문자의 나열입니다. 설계 문제는 두 가지입니다. <b>문자열을 문자 배열의 특수한 형태로 볼 것인가, primitive type으로 볼 것인가?</b> 그리고 <b>길이가 static인가 dynamic인가?</b> 주요 연산은 대입, 이어 붙이기(catenation), substring reference(배열에서는 slice), 비교, pattern matching입니다.</p>
+<ul>
+  <li><b>C·C++</b> — <code>char</code> 배열에 저장하고 끝을 null 문자(0)로 표시합니다. <code>char str[] = "apples";</code>는 7개 원소의 배열입니다. <code>strcpy</code>, <code>strcat</code>, <code>strcmp</code>, <code>strlen</code> 같은 library 함수는 대상의 길이를 모르므로 안전하지 않습니다. <code>dest</code>가 20바이트, <code>src</code>가 50바이트이면 <code>strcpy(dest, src)</code>는 <code>dest</code> 뒤의 30바이트를 덮어씁니다. 그래서 C++에서는 표준 library의 <code>string</code> class를 권합니다.</li>
+  <li><b>Java</b> — 값이 바뀌지 않는 <code>String</code>과 바꿀 수 있는 <code>StringBuffer</code> class. C#, Ruby도 비슷합니다.</li>
+  <li><b>Python</b> — primitive type이지만 문자·substring 참조는 배열처럼 하며, Java의 <code>String</code>처럼 immutable입니다. ML의 string도 primitive immutable type입니다.</li>
+  <li><b>Pattern matching</b> — Perl, JavaScript, Ruby, PHP는 regular expression을 언어에 내장합니다. <code>/[A-Za-z][A-Za-z\d]+/</code>는 글자로 시작해 글자나 숫자가 하나 이상 이어지는 이름을 찾습니다. C++, Java, Python, C#, F#은 class library로 제공합니다.</li>
+</ul>
+<h3>길이 선택지와 구현</h3>
+<div class="table-scroll">
+<table>
+  <tr><th>종류</th><th>예</th><th>descriptor</th></tr>
+  <tr><td><b>static length string</b> — 만들 때 길이가 정해짐</td><td>Python, Java <code>String</code>, C++ 표준 class, Ruby, .NET</td><td>compile time에만: type 이름, 길이, 주소</td></tr>
+  <tr><td><b>limited dynamic length</b> — 선언된 최대 길이까지 변함</td><td>C, C++의 C 스타일 문자열</td><td>run-time: 최대 길이, 현재 길이, 주소. C·C++는 null 문자로 끝을 표시하고 범위 검사를 하지 않으므로 필요 없음</td></tr>
+  <tr><td><b>dynamic length</b> — 최대 길이 없음</td><td>JavaScript, Perl, C++ 표준 library</td><td>run-time: 현재 길이, 주소</td></tr>
+</table>
+</div>
+<p>dynamic length 문자열은 저장 공간이 커지고 줄어야 하므로 관리가 복잡합니다. linked list로 저장하면 할당은 단순하지만 링크가 공간을 먹고 연산이 느립니다. 문자 하나하나를 가리키는 pointer 배열도 있습니다. 가장 흔한 방법은 문자열 전체를 연속된 셀에 두고, 늘어날 때 들어갈 새 공간을 찾아 통째로 옮기는 것입니다. 연산은 빠르고 공간도 적게 들지만 할당·해제가 느립니다.</p>
+<p>문자열은 writability에 중요합니다. primitive type으로 넣는 비용이 크지 않으므로 빼 버릴 이유가 별로 없습니다. 물론 표준 library로 제공해도 거의 그만큼 편리합니다.</p>
+</section>
+
+<section id="enum">
+<h2>4. Enumeration Types</h2>
+<p><span class="term">enumeration type</span>은 가능한 값을 모두 이름 붙인 상수(enumeration constant)로 나열한 type입니다. C#의 <code>enum days {Mon, Tue, Wed, Thu, Fri, Sat, Sun};</code>처럼 쓰며, 상수에는 보통 0, 1, …이 암묵적으로 매겨집니다. 설계 문제는 모두 type checking과 관련됩니다. 한 상수가 여러 type 정의에 나올 수 있는가? enumeration 값이 정수로 coercion되는가? 다른 type이 enumeration type으로 coercion되는가?</p>
+<p>enumeration type이 없으면 <code>int red = 0, blue = 1;</code>처럼 정수로 흉내 냅니다. 그러면 색끼리 더해도, 아무 정수를 대입해도 막을 수 없습니다.</p>
+<div class="table-scroll">
+<table>
+  <tr><th>언어</th><th>정수로 coercion</th><th>정수 → enum</th><th>비고</th></tr>
+  <tr><td>C</td><td>예</td><td>예</td><td>enum 변수를 정수 변수처럼 다뤄 장점이 거의 없음</td></tr>
+  <tr><td>C++</td><td>예 (<code>myColor++</code>도 가능)</td><td>cast해야 함 (<code>myColor = 4;</code>는 불법)</td><td>cast한 값은 내부 값 범위 안인지 검사. 하지만 <code>{red = 1, blue = 1000, green = 100000}</code>이면 1..100000만 검사</td></tr>
+  <tr><td>Java 5.0</td><td>아니요</td><td>아니요</td><td><code>Enum</code>의 subclass. field, constructor, method를 가질 수 있고 <code>values</code>, <code>ordinal</code> 제공</td></tr>
+  <tr><td>C#</td><td>아니요</td><td>cast로 가능</td><td>C++와 비슷하지만 정수로 coercion되지 않음</td></tr>
+  <tr><td>ML, F#, Swift</td><td colspan="2">새 type으로 정의</td><td>Swift의 값은 정수가 아니라 이름 자체를 나타냄 (<code>fruit.apple</code>)</td></tr>
+</table>
+</div>
+<p>readability 면에서는 이름이 코드 값보다 알아보기 쉽습니다. reliability 면에서 C#, F#, Java 5.0, Swift의 enumeration은 산술 연산을 허용하지 않고, 정의된 범위 밖의 값을 대입할 수 없습니다. 흥미롭게도 Perl, JavaScript, PHP, Python, Ruby 같은 최근 scripting 언어에는 enumeration type이 없습니다.</p>
+</section>
+
+<section id="arrays">
+<h2>5. Array Types</h2>
+<p><span class="term">array</span>는 같은 type의 데이터 원소를 모은 집합체로, 각 원소는 첫 원소로부터의 위치로 식별합니다. JavaScript, Python, Ruby의 배열은 서로 다른 type의 객체를 담을 수 있지만, 원소 자체는 모두 type 없는 reference이므로 여전히 homogeneous합니다.</p>
+<h3>설계 문제와 첨자</h3>
+<p>첨자에 허용되는 type, 범위 검사 여부, 첨자 범위와 할당의 binding 시점, ragged·rectangular 다차원 배열, 초기화, slice가 주요 설계 문제입니다. 원소 참조는 <code>array_name(subscript_value_list) → element</code>라는 <b>mapping</b>이고, 그래서 배열을 finite mapping이라고도 합니다. Ada는 배열 참조와 함수 호출이 모두 mapping이라는 이유로 일부러 괄호를 썼지만, <code>B(I)</code>가 함수 호출인지 배열 참조인지 구별하기 어려워 readability가 떨어집니다. 대부분의 언어는 대괄호를 씁니다.</p>
+<p>첨자 범위 오류는 흔하므로 범위 검사는 reliability에 중요합니다. Java, ML, C#은 검사를 요구합니다. Perl은 음수 첨자로 끝에서부터 셀 수 있고(<code>$list[-2]</code>), 없는 원소를 참조하면 오류 없이 <code>undef</code>를 줍니다.</p>
+
+<h3>배열의 네 범주</h3>
+<p>첨자 범위의 binding, 저장 공간의 binding, 그리고 어디서 할당하는가에 따라 네 범주로 나눕니다. 앞의 셋은 한 번 정해지면 변수의 lifetime 동안 크기가 고정됩니다.</p>
+<div class="table-scroll">
+<table>
+  <tr><th>범주</th><th>첨자 범위</th><th>할당</th><th>장점 / 단점</th><th>예</th></tr>
+  <tr><td><b>static</b></td><td>static</td><td>실행 전 (static)</td><td>할당·해제 없음, 효율적 / 실행 내내 공간 고정</td><td>C·C++ 함수의 <code>static</code> 배열</td></tr>
+  <tr><td><b>fixed stack-dynamic</b></td><td>static</td><td>선언 elaboration 때 stack</td><td>동시에 활성화되지 않는 subprogram끼리 공간 공유 / 할당·해제 시간</td><td>C·C++ 함수의 일반 배열</td></tr>
+  <tr><td><b>fixed heap-dynamic</b></td><td>프로그램 요청 시 binding 후 고정</td><td>실행 중 heap</td><td>크기가 문제에 딱 맞음 / heap 할당은 stack보다 느림</td><td>C의 <code>malloc</code>/<code>free</code>, C++ <code>new</code>/<code>delete</code>, Java의 배열, C# 배열</td></tr>
+  <tr><td><b>heap-dynamic</b></td><td>dynamic, 계속 바뀔 수 있음</td><td>실행 중 heap, 여러 번</td><td>커지고 줄어듦 / 할당·해제가 더 오래, 더 자주</td><td>C# <code>List</code>, Java <code>ArrayList</code>, Perl·JavaScript·Python·Ruby 배열</td></tr>
+</table>
+</div>
+<p>JavaScript 배열은 sparse할 수도 있습니다. 첨자 0..9인 <code>list</code>에 <code>list[50] = 42;</code>를 하면 원소는 11개, 길이는 51이 되고 11..49에는 저장 공간이 필요 없습니다.</p>
+
+<h3>초기화, 연산, 모양</h3>
+<ul>
+  <li><b>초기화</b> — C의 <code>int list[] = {4, 5, 7, 83};</code>은 compiler가 길이도 정합니다. 편리하지만 값을 하나 빠뜨린 실수를 잡을 수 없게 됩니다. <code>char name[] = "freddie";</code>는 null 문자까지 8개 원소입니다. <code>char *names[] = {"Bob", "Jake", "Darcie"};</code>는 문자 pointer의 배열입니다.</li>
+  <li><b>배열 연산</b> — 배열을 한 단위로 다루는 연산입니다. C 계열은 (메서드를 빼면) 없습니다. Python은 대입(reference 변경일 뿐), <code>+</code> 이어 붙이기, <code>in</code>, 그리고 같은 객체인지 보는 <code>is</code>와 내용 전체를 비교하는 <code>==</code>를 제공합니다. APL은 <code>A + B</code>를 scalar·vector·matrix 모두에 정의하고, <code>A +.× B</code> 같은 inner product 연산자까지 갖춘 가장 강력한 배열 처리 언어입니다.</li>
+  <li><b>rectangular와 jagged</b> — <span class="term">rectangular array</span>는 모든 행(과 열)의 원소 수가 같은 다차원 배열이고, <span class="term">jagged array</span>는 행마다 길이가 다를 수 있습니다. jagged 배열은 다차원 배열이 실제로 "배열의 배열"일 때 가능합니다. C, C++, Java는 jagged만 지원하고 <code>myArray[3][7]</code>처럼 씁니다. C#과 F#은 둘 다 지원하며 rectangular는 <code>myArray[3, 7]</code>로 씁니다.</li>
+  <li><b>slice</b> — 배열의 일부를 한 단위로 참조하는 방법입니다. 새 type이 아닙니다. Python에서 <code>vector = [2, 4, 6, 8, 10, 12, 14, 16]</code>이면 <code>vector[3:6]</code>은 <code>[8, 10, 12]</code>, <code>vector[0:7:2]</code>는 <code>[2, 6, 10, 14]</code>이고, <code>mat[0][0:2]</code>는 첫 행의 앞 두 원소입니다. Ruby의 <code>list.slice(2, 2)</code>는 시작 첨자와 개수를 받습니다.</li>
+</ul>
+
+<h3>구현: access function</h3>
+<p>원소 주소는 실행 중에 계산해야 하므로 compiler는 그 계산 코드를 만들어 둡니다. 하한이 0인 1차원 배열은 다음과 같습니다.</p>
+<pre>address(list[k]) = address(list[0]) + k * element_size</pre>
+<p>앞 항은 <b>상수 부분</b>, 뒤 항은 <b>변수 부분</b>입니다. 원소 type과 저장 위치가 static이면 상수 부분은 실행 전에 계산할 수 있지만 덧셈과 곱셈은 실행 중에 해야 합니다. 하한이 임의이면 <code>address(list[lower_bound]) + (k − lower_bound) * element_size</code>입니다. compile-time descriptor에는 원소 type, 첨자 type, 차원 수, 첨자 범위, 주소가 들어갑니다. 범위 검사를 하고 범위가 dynamic이면 범위를 run-time descriptor에 보관해야 합니다.</p>
+<p>메모리는 1차원이므로 다차원 배열은 펼쳐서 저장해야 합니다. <span class="term">row major order</span>는 첫 첨자가 같은 원소들, 즉 행 단위로 차례로 저장합니다. 행렬 <code>3 4 7 / 6 2 5 / 1 3 8</code>은 <code>3, 4, 7, 6, 2, 5, 1, 3, 8</code>로 저장됩니다. <span class="term">column major order</span>는 열 단위로 저장합니다. row-major에서 <code>a[i, j]</code> 앞에 있는 원소는 "위쪽 i개 행 × 행 길이 n" + "같은 행 왼쪽의 j개"입니다.</p>
+<pre>location(a[i, j]) = address of a[row_lb, col_lb]
+                  + (((i − row_lb) * n) + (j − col_lb)) * element_size</pre>
+<p>차원마다 덧셈 한 번과 곱셈 한 번이 필요하므로 첨자가 많은 배열은 접근 비용이 큽니다.</p>
+
+<div class="widget">
+  <div class="widget-title">Access function 계산기: row-major vs column-major</div>
+  <div class="widget-body">
+    <p class="hint">크기·하한·원소 크기·시작 주소를 바꾸고, 격자에서 원소를 누르거나 i, j를 입력하세요. 파란 칸은 메모리에서 그 원소 <b>앞에</b> 놓인 원소들입니다. 배치 순서를 바꾸면 같은 원소의 주소가 어떻게 달라지는지 보세요.</p>
+    <div class="controls" id="arr-order"></div>
+    <div id="w-array"></div>
+  </div>
+</div>
+
+<div class="quiz" data-answer="1">
+  <p class="quiz-q">int(4바이트) 행렬 <code>a[0..4, 0..9]</code>가 row-major로 주소 1000부터 저장되어 있습니다. <code>a[2, 3]</code>의 주소는?</p>
+  <ol>
+    <li>1000 + (3 × 5 + 2) × 4 = 1068</li>
+    <li>1000 + (2 × 10 + 3) × 4 = 1092</li>
+    <li>1000 + (2 × 10 + 3) = 1023</li>
+    <li>1000 + (2 + 3) × 4 = 1020</li>
+  </ol>
+  <p class="quiz-explain">행 길이 n = 10입니다. 앞에 있는 원소는 위쪽 2개 행의 20개와 같은 행 왼쪽 3개, 모두 23개이고 원소 크기 4를 곱하면 92입니다. 1번은 column-major일 때의 계산입니다.</p>
+</div>
+<div class="quiz" data-answer="2">
+  <p class="quiz-q">Java의 일반 배열(<code>new int[n]</code>)은 어느 범주에 속할까요?</p>
+  <ol>
+    <li>static</li>
+    <li>fixed stack-dynamic</li>
+    <li>fixed heap-dynamic</li>
+    <li>heap-dynamic</li>
+  </ol>
+  <p class="quiz-explain">Java의 non-generic 배열은 실행 중 heap에 만들어지지만 한 번 만들어진 뒤에는 첨자 범위와 저장 공간이 바뀌지 않으므로 fixed heap-dynamic입니다. 커지고 줄어드는 것은 <code>ArrayList</code> 같은 generic class입니다.</p>
+</div>
+</section>
+
+<section id="assoc">
+<h2>6. Associative Arrays</h2>
+<p><span class="term">associative array</span>는 원소 수만큼의 <b>key</b>로 접근하는, 순서 없는 원소 모음입니다. 일반 배열의 첨자는 규칙적이라 저장할 필요가 없지만, associative array의 key는 사용자가 정하므로 원소마다 (key, value) 쌍으로 저장해야 합니다. 설계 문제는 원소를 참조하는 형식 하나뿐입니다.</p>
+<p>Perl에서는 hash 함수로 저장하므로 <span class="term">hash</span>라고 부르고 이름이 <code>%</code>로 시작합니다. 원소 값은 scalar이므로 참조할 때는 <code>$</code>를 씁니다.</p>
+<pre>%salaries = ("Gary" =&gt; 75000, "Perry" =&gt; 57000,
+             "Mary" =&gt; 55750, "Cedric" =&gt; 47850);
+$salaries{"Perry"} = 58850;      # 값 변경 (없는 key면 새 원소 추가)
+delete $salaries{"Gary"};         # 원소 삭제
+if (exists $salaries{"Shelly"}) . . .   # key가 있는가?</pre>
+<p><code>keys</code>, <code>values</code>, <code>each</code> 연산자로 key 배열, 값 배열, 쌍 순회를 얻습니다. Python의 dictionary는 값이 모두 객체 reference이고, PHP 배열은 일반 배열이면서 associative array이기도 해서 정수와 문자열 key를 섞어 쓸 수 있습니다. Ruby는 어떤 객체든 key가 될 수 있습니다. 검색이 필요하거나 데이터가 이름–급여처럼 쌍으로 되어 있으면 associative array가 낫고, 모든 원소를 처리해야 하면 일반 배열이 효율적입니다.</p>
+<p><b>구현</b> — Perl은 항목마다 32비트 hash 값을 계산해 함께 저장하지만 처음에는 그중 일부 비트만 씁니다. 공간을 늘려야 할 때 hash 함수를 바꾸지 않고 <b>비트를 하나 더</b> 쓰기 때문에, 새 비트가 1인 항목만, 즉 대략 절반만 옮기면 됩니다. PHP는 hash 함수로 배치하되 생성 순서대로 원소를 연결해 두어 <code>current</code>, <code>next</code>로 순회할 수 있게 합니다.</p>
+
+<div class="widget">
+  <div class="widget-title">Perl hash 다뤄 보기</div>
+  <div class="widget-body">
+    <p class="hint">key와 값을 넣고 연산을 실행해 보세요. 오른쪽은 hash 값의 하위 비트로 고른 bucket입니다. "bucket 2배로"를 누르면 hash 함수는 그대로 두고 비트 하나를 더 쓰므로, 옮겨지는 항목(강조 표시)이 일부뿐임을 확인할 수 있습니다. (hash 함수는 설명용 32비트 FNV-1a입니다.)</p>
+    <div id="w-hash"></div>
+  </div>
+</div>
+</section>
+
+<section id="records">
+<h2>7. Record Types</h2>
+<p><span class="term">record</span>는 원소를 <b>이름</b>으로 식별하고 구조의 시작으로부터의 <b>offset</b>으로 접근하는 데이터 집합체입니다. 학생 정보처럼 이름(문자열), 학번(정수), 평점(실수)이 섞인 데이터를 표현합니다. heterogeneous 배열과 다릅니다. heterogeneous 배열의 원소는 흩어진(대개 heap의) 객체를 가리키는 reference이지만, record의 필드는 크기가 서로 다를 수 있고 <b>인접한 메모리</b>에 놓입니다. COBOL이 1960년대 초에 도입했고, C·C++·C#·Swift는 <code>struct</code>, Java는 data class, Python·Ruby는 hash로 record를 표현합니다.</p>
+<p>COBOL은 level number로 계층을 표현합니다.</p>
+<pre>01 EMPLOYEE-RECORD.
+   02 EMPLOYEE-NAME.
+      05 FIRST  PICTURE IS X(20).
+      05 Middle PICTURE IS X(10).
+      05 LAST   PICTURE IS X(20).
+   02 HOURLY-RATE PICTURE IS 99V99.</pre>
+<p>필드 참조는 COBOL에서 <code>Middle OF EMPLOYEE-NAME OF EMPLOYEE-RECORD</code>처럼 안쪽에서 바깥쪽 순서로, 대부분의 다른 언어에서는 dot notation으로 <code>Employee_Record.Employee_Name.Middle</code>처럼 바깥쪽부터 씁니다. 중간 record 이름을 모두 적으면 <span class="term">fully qualified reference</span>입니다. COBOL은 모호하지 않은 한 바깥 record 이름을 생략하는 <span class="term">elliptical reference</span>(<code>FIRST</code>, <code>FIRST OF EMPLOYEE-RECORD</code>)도 허용합니다. 편하지만 compiler 구현이 복잡해지고 readability도 조금 해칩니다.</p>
+<p><b>평가</b> — 배열은 모든 값의 type이 같고 같은 방식으로 처리할 때, record는 값이 이질적이고 필드마다 다르게 처리할 때 씁니다. 필드 이름은 상수 첨자와 같아서 static이므로 접근이 매우 효율적입니다. <b>구현</b> — 필드 크기가 다르므로 배열식 access function 대신 필드마다 record 시작으로부터의 offset을 compile-time descriptor에 기록하고, 모든 필드 접근을 이 offset으로 처리합니다. run-time descriptor는 필요 없습니다.</p>
+</section>
+
+<section id="tuples-lists">
+<h2>8. Tuple과 List</h2>
+<p><span class="term">tuple</span>은 원소에 이름이 없다는 점만 빼면 record와 비슷합니다.</p>
+<ul>
+  <li><b>Python</b> — immutable tuple. <code>myTuple = (3, 5.8, 'apple')</code>처럼 원소 type이 달라도 됩니다. 대괄호 첨자로 참조하고, <code>+</code>로 이어 붙이며, 바꿔야 하면 <code>list</code>로 바꿨다가 <code>tuple</code>로 되돌립니다. 외부 함수에 넘길 배열을 쓰기 보호할 때 쓸 수 있습니다.</li>
+  <li><b>ML</b> — 원소가 둘 이상이어야 합니다. <code>#1(myTuple)</code>로 첫 원소를 참조하고, <code>type intReal = int * real;</code>로 tuple type을 정의합니다. 이 별표는 곱셈이 아니라 type product입니다.</li>
+  <li><b>F#</b> — 두 원소 tuple은 <code>fst</code>, <code>snd</code>로, 그 이상은 <code>let a, b, c = tup;;</code> 같은 tuple pattern으로 꺼냅니다.</li>
+</ul>
+<p>tuple은 함수가 여러 값을 반환할 때 자주 씁니다.</p>
+<p><span class="term">list</span>는 Lisp부터 functional 언어의 중심이었고 지금은 imperative 언어에도 들어왔습니다. Scheme에서 <code>(A (B C) D)</code>처럼 쓰며, <code>CAR</code>는 첫 원소, <code>CDR</code>는 첫 원소를 뺀 나머지를 돌려주고 <code>CONS</code>와 <code>LIST</code>로 새 list를 만듭니다. ML은 <code>[5, 7, 9]</code>, <code>3 :: [5, 7, 9]</code>, <code>hd</code>, <code>tl</code>을 쓰고 원소 type이 같아야 합니다. Python의 list는 mutable이고 배열 역할을 하며, <span class="term">list comprehension</span>을 지원합니다. <code>[x * x for x in range(12) if x % 3 == 0]</code>은 <code>[0, 9, 36, 81]</code>입니다. Haskell은 <code>[n * n | n &lt;- [1..10]]</code>처럼 씁니다. 자세한 내용은 <a href="ch15.html">15장</a>에서 다룹니다.</p>
+</section>
+
+<section id="unions">
+<h2>9. Union Types</h2>
+<p><span class="term">union</span>은 실행 중 시점에 따라 서로 다른 type의 값을 담을 수 있는 type입니다. 예를 들어 compiler의 상수 표에서 값 필드 하나에 정수, 실수, Boolean을 모두 담을 수 있으면 관리가 편합니다. 주된 설계 문제는 type checking입니다.</p>
+<ul>
+  <li><span class="term">free union</span> — C·C++의 <code>union</code>. type checking을 전혀 지원하지 않아 프로그래머가 type 검사로부터 완전히 "자유롭습니다".</li>
+  <li><span class="term">discriminated union</span> — 현재 어떤 type의 값이 들어 있는지 나타내는 <span class="term">tag</span>(discriminant)를 함께 둡니다. ALGOL 68이 처음 도입했고 ML, Haskell, F#이 지원합니다.</li>
+</ul>
+<pre>union flexType { int intEl; float floatEl; };
+union flexType el1;
+float x;
+el1.intEl = 27;
+x = el1.floatEl;   // 검사 없음: 27의 비트 패턴을 float로 읽는다</pre>
+<p>F#에서는 <code>type intReal = | IntValue of int | RealValue of float;;</code>로 선언하고, <code>IntValue 17</code>처럼 constructor로 값을 만들며, <code>match</code>로 pattern matching해서 꺼냅니다. 어느 constructor로 만들어졌는지 확인하지 않고는 값을 꺼낼 수 없습니다.</p>
+<p><b>평가</b> — free union은 C·C++가 strongly typed가 아닌 이유 중 하나입니다. ML, Haskell, F#의 union은 안전합니다. Java와 C#에는 union이 없는데, 안전에 대한 관심이 커진 결과로 볼 수 있습니다. <b>구현</b> — 모든 variant가 <b>같은 주소</b>를 쓰고, 가장 큰 variant만큼의 공간을 할당합니다.</p>
+
+<div class="widget">
+  <div class="widget-title">메모리 배치: record vs free union vs discriminated union</div>
+  <div class="widget-body">
+    <p class="hint">탭을 바꿔 가며 바이트 배치를 비교하세요. union 탭에서는 버튼으로 값을 쓰고 읽어 봅니다. free union에서 <code>intEl</code>로 쓰고 <code>floatEl</code>로 읽으면 무슨 일이 생기는지 확인하세요. (record의 정렬 padding은 고려하지 않은 단순 모델입니다.)</p>
+    <div class="controls" id="lay-tabs"></div>
+    <div id="w-layout"></div>
+  </div>
+</div>
+
+<div class="quiz" data-answer="0">
+  <p class="quiz-q">C의 <code>union { int intEl; float floatEl; }</code>에서 <code>intEl = 27</code>을 대입한 뒤 <code>floatEl</code>을 읽으면?</p>
+  <ol>
+    <li>오류 없이, 27의 비트 패턴을 float로 해석한 엉뚱한 값을 얻는다.</li>
+    <li>compiler가 type 오류를 낸다.</li>
+    <li>run time에 tag 불일치로 예외가 발생한다.</li>
+    <li>27.0으로 자동 변환된 값을 얻는다.</li>
+  </ol>
+  <p class="quiz-explain">free union에는 현재 어떤 variant가 들어 있는지 기록하는 tag가 없어서 아무 검사도 하지 않습니다. 같은 주소의 비트를 float로 읽을 뿐이고, 결과는 약 3.78 × 10<sup>−44</sup> 같은 무의미한 값입니다.</p>
+</div>
+</section>
+
+<section id="pointers">
+<h2>10. Pointer와 Reference Types</h2>
+<p><span class="term">pointer type</span> 변수의 값의 범위는 메모리 주소와 특별한 값 <code>nil</code>입니다. nil은 유효한 주소가 아니며 지금은 이 pointer로 셀을 참조할 수 없다는 뜻입니다. pointer는 두 가지 용도로 설계되었습니다. <b>indirect addressing</b>의 힘을 제공하는 것, 그리고 <b>heap</b>의 dynamic storage를 관리하는 것입니다. heap에서 할당되는 <span class="term">heap-dynamic variable</span>은 대개 이름이 없어(<span class="term">anonymous variable</span>) pointer나 reference로만 참조합니다. pointer는 배열·레코드와 달리 구조 type이 아니고, 데이터를 담는 scalar(value type)와 달리 다른 변수를 참조하므로 <b>reference type</b>으로 분류합니다.</p>
+<p>설계 문제는 pointer 변수의 scope와 lifetime, heap-dynamic 변수의 lifetime, 가리킬 수 있는 type의 제한, dynamic storage 관리와 indirect addressing 중 어디에 쓸지, pointer type과 reference type 중 무엇을 지원할지입니다.</p>
+
+<h3>Pointer 연산</h3>
+<p>기본 연산은 <b>대입</b>과 <span class="term">dereferencing</span>입니다. 식에 나온 pointer 변수는 그 셀에 든 주소 자체로 해석할 수도 있고, 그 주소가 가리키는 셀의 값으로 해석할 수도 있습니다. 뒤의 것이 한 단계 간접 참조를 거치는 dereferencing입니다. C++에서는 앞에 <code>*</code>를 붙여 명시합니다. <code>ptr</code>이 7080이고 7080번지에 206이 있으면 <code>j = *ptr</code>은 <code>j</code>를 206으로 만듭니다. record를 가리키는 pointer는 <code>(*p).age</code> 또는 <code>p -&gt; age</code>로 필드에 접근합니다. heap을 관리하는 언어에는 명시적 할당 연산(<code>malloc</code>, <code>new</code>)이 있어야 하고, C++은 implicit deallocation이 없으므로 <code>delete</code>를 씁니다.</p>
+
+<h3>Pointer의 문제</h3>
+<p>pointer를 처음 넣은 고수준 언어는 PL/I였습니다. 매우 유연했지만 여러 오류를 낳았고, 그 문제 일부는 이후 언어에도 남았습니다.</p>
+<ul>
+  <li><span class="term">dangling pointer</span>(dangling reference) — 이미 해제된 heap-dynamic 변수의 주소를 담은 pointer입니다. 그 자리가 다른 변수에 재할당됐을 수 있어서, type이 다르면 type 검사가 무의미해지고, 같아도 값은 엉뚱하며, 그 pointer로 값을 바꾸면 새 변수가 망가집니다. 저장 공간 관리자가 그 자리를 빈 블록 연결 pointer로 쓰고 있다면 관리자 자체가 망가질 수도 있습니다. <b>명시적 해제가 원인</b>입니다. C++의 <code>delete</code>는 피연산자 pointer를 바꾸지 않으므로, <code>delete</code> 뒤에 pointer에 0을 대입하는 것이 흔하고 안전한 습관입니다.</li>
+  <li><span class="term">lost heap-dynamic variable</span> — 할당되었지만 프로그램에서 더 이상 접근할 수 없는 heap-dynamic 변수, 즉 <span class="term">garbage</span>입니다. pointer <code>p1</code>이 새 변수를 가리키다가 다른 새 변수를 가리키게 되면 처음 변수는 잃어버립니다. 이를 <span class="term">memory leakage</span>라고 하며, 해제가 명시적이든 암묵적이든 문제가 됩니다.</li>
+</ul>
+
+<h3>C·C++의 pointer와 reference type</h3>
+<p>C·C++의 pointer는 assembly의 주소처럼 쓸 수 있어 매우 유연하지만, 어떤 변수든(심지어 변수가 없는 곳도) 가리킬 수 있어 위험합니다. <code>&amp;</code>는 주소를 얻고 <code>*</code>는 dereferencing합니다. <b>pointer 연산</b>도 됩니다. <code>ptr + index</code>는 <code>index</code>에 가리키는 type의 크기를 곱해 더하므로, <code>ptr = list;</code> 뒤에는 <code>*(ptr + 1)</code>이 <code>list[1]</code>과, <code>ptr[index]</code>가 <code>list[index]</code>와 같습니다. <code>void *</code>는 어떤 type이든 가리킬 수 있는 generic pointer인데, dereferencing을 허용하지 않으므로 type 검사 문제가 없습니다.</p>
+<p><span class="term">reference type</span> 변수는 pointer와 비슷하지만, pointer가 메모리 <b>주소</b>를 가리키는 반면 reference는 메모리의 <b>객체나 값</b>을 가리킵니다. 그래서 reference에 산술 연산은 의미가 없습니다.</p>
+<ul>
+  <li><b>C++ reference</b> — 항상 암묵적으로 dereferencing되는 <b>상수 pointer</b>입니다. 정의할 때 초기화해야 하고 이후 다른 변수를 가리킬 수 없습니다. <code>int &amp;ref_result = result;</code>면 두 이름은 alias입니다. 주로 caller와 callee 사이 양방향 통신용 formal parameter로 씁니다.</li>
+  <li><b>Java</b> — C++식 pointer를 없앴습니다. reference 변수는 다른 객체를 가리키도록 바꿀 수 있고, 객체는 암묵적으로 해제되므로 dangling reference가 생길 수 없습니다.</li>
+  <li><b>C#</b> — Java식 reference와 C++식 pointer를 모두 갖지만 pointer를 쓰는 subprogram에는 <code>unsafe</code>를 붙여야 하고, pointer가 가리키는 객체는 암묵적으로 해제되지 않습니다.</li>
+  <li><b>Smalltalk, Python, Ruby</b> — 모든 변수가 항상 암묵적으로 dereferencing되는 reference입니다.</li>
+</ul>
+<p>Hoare는 pointer를 고수준 언어에 넣은 것을 "되돌릴 수 없을지도 모르는 후퇴"라고 했습니다. goto가 다음에 실행될 문장의 범위를 넓히듯 pointer는 변수가 참조할 수 있는 셀의 범위를 넓힙니다. 그래도 특정 절대 주소에 접근해야 하는 device driver처럼 pointer가 꼭 필요한 곳이 있습니다.</p>
+
+<h3>Dangling pointer의 해결책</h3>
+<div class="grid">
+  <div class="card"><h4>Tombstone</h4><p>heap-dynamic 변수마다 그 변수를 가리키는 특별한 셀(tombstone)을 두고, 실제 pointer는 tombstone만 가리킵니다. 해제하면 tombstone은 남겨 두고 nil로 만들므로, nil tombstone을 거치는 참조를 오류로 잡을 수 있습니다. tombstone은 절대 회수되지 않고 접근마다 간접 참조가 한 단계 늘어 시간·공간 비용이 큽니다. 널리 쓰이는 언어 중 채택한 곳이 없습니다.</p></div>
+  <div class="card"><h4>Locks-and-keys</h4><p>UW-Pascal 구현에서 쓴 방법입니다. pointer는 (key, address) 쌍이고 heap 변수에는 lock 값을 담는 header가 있습니다. 할당 때 같은 값을 lock과 key에 넣고, 접근할 때마다 비교합니다. pointer를 복사하면 key도 복사됩니다. 해제하면 lock을 무효 값으로 바꾸므로 남은 pointer의 key가 맞지 않아 접근이 거부됩니다.</p></div>
+  <div class="card"><h4>암묵적 해제</h4><p>가장 좋은 해결책은 해제를 프로그래머 손에서 빼앗는 것입니다. 프로그램이 명시적으로 해제할 수 없으면 dangling pointer도 없습니다. Lisp은 처음부터 그랬고 Java와 C#의 reference도 마찬가지입니다(C#의 pointer는 예외).</p></div>
+</div>
+
+<div class="widget">
+  <div class="widget-title">Pointer 문제 시뮬레이션과 해결책 비교</div>
+  <div class="widget-body">
+    <p class="hint">시나리오를 고른 뒤 한 단계씩 진행하세요. dangling pointer 시나리오에서는 구현 방식을 바꿔 같은 코드가 어떻게 다르게 끝나는지 비교할 수 있습니다.</p>
+    <div class="controls" id="ptr-scn"></div>
+    <div class="controls" id="ptr-impl"></div>
+    <div id="w-ptr"></div>
+  </div>
+</div>
+
+<h3>Heap 관리와 garbage collection</h3>
+<p>모든 셀의 크기가 같고 각 셀에 pointer가 있는 경우(많은 Lisp 구현)가 가장 단순합니다. 사용 가능한 셀은 셀 안의 pointer로 연결된 <b>list of available space</b>를 이루고, 할당은 여기서 떼어 오면 됩니다. 어려운 것은 해제입니다. 한 셀을 여러 pointer가 가리킬 수 있어서 pointer 하나가 떨어졌다고 garbage라고 할 수 없기 때문입니다. 전통적인 두 방법은 서로 반대 방향입니다.</p>
+<div class="table-scroll">
+<table>
+  <tr><th></th><th>Reference counter (eager)</th><th>Mark-sweep (lazy)</th></tr>
+  <tr><td><b>언제</b></td><td>접근 불가능한 셀이 생기는 즉시, 점진적으로</td><td>available space list가 비었을 때 한꺼번에</td></tr>
+  <tr><td><b>방법</b></td><td>셀마다 자신을 가리키는 pointer 수를 셉니다. pointer가 떨어질 때 감소시키며 0이 되면 회수합니다.</td><td>① 모든 셀을 garbage로 표시 → ② 프로그램의 모든 pointer에서 따라가며 도달 가능한 셀을 표시(marking) → ③ 표시되지 않은 셀을 회수(sweep)</td></tr>
+  <tr><td><b>장점</b></td><td>본질적으로 incremental이라 프로그램을 오래 멈추지 않음</td><td>순환 구조도 회수, pointer 변경마다 드는 비용 없음</td></tr>
+  <tr><td><b>단점</b></td><td>셀이 작으면 counter 공간이 큼, pointer를 바꿀 때마다 counter 갱신, <b>순환 연결된 셀은 counter가 0이 되지 않음</b></td><td>너무 드물게 실행되어 한 번에 오래 걸리고, 거의 다 쓰인 heap에서는 건지는 셀도 적음</td></tr>
+  <tr><td><b>개선</b></td><td>deferred reference counting</td><td>incremental mark-sweep, 메모리 일부씩 수행, pointer를 뒤집어 스택 없이 marking하는 Schorr–Waite 방법</td></tr>
+</table>
+</div>
+<p>책의 marking 알고리즘은 셀마다 <code>marker</code>와 두 pointer <code>llink</code>, <code>rlink</code>가 있다고 보고 재귀적으로 따라갑니다.</p>
+<pre>for every pointer r do
+    mark(r)
+void mark(void * ptr) {
+    if (ptr != 0)
+      if (*ptr.marker is not marked) {
+        set *ptr.marker
+        mark(*ptr.llink)
+        mark(*ptr.rlink)
+      }
+}</pre>
+
+<div class="widget">
+  <div class="widget-title">Reference counting vs mark-sweep</div>
+  <div class="widget-body">
+    <p class="hint">같은 pointer 변경을 두 방식으로 실행합니다. reference counting에서는 셀 아래 숫자가 counter이고, mark-sweep에서는 garbage가 쌓였다가 마지막에 한꺼번에 회수됩니다. F와 G가 서로를 가리키는 순환 구조가 어떻게 되는지 주목하세요.</p>
+    <div class="controls" id="gc-tabs"></div>
+    <div id="w-gc"></div>
+  </div>
+</div>
+
+<p><b>크기가 다른 셀</b>을 관리하면 문제가 더 늘어납니다. mark-sweep에서는 처음에 모든 셀을 garbage로 표시하는 일부터 어렵습니다. 크기가 제각각이라 훑기 어려우므로 셀 맨 앞에 크기를 둡니다. pointer의 위치가 정해져 있지 않고 pointer가 없는 셀도 있어 marking도 어렵습니다. available space list가 금세 크기가 다른 작은 블록들로 잘게 쪼개져 할당 때 충분히 큰 블록을 찾느라 느려지고, 인접한 블록을 합쳐야 할 수도 있습니다. reference counter를 쓰면 앞의 두 문제는 피하지만 list 관리 문제는 남습니다.</p>
+
+<div class="quiz" data-answer="3">
+  <p class="quiz-q">reference counting만으로 회수할 수 <b>없는</b> 것은?</p>
+  <ol>
+    <li>마지막 pointer가 다른 곳을 가리키게 된 셀</li>
+    <li>회수된 셀만 가리키던 셀</li>
+    <li>root에서 한 번도 도달한 적 없는 새 셀</li>
+    <li>서로를 가리키지만 프로그램에서는 도달할 수 없는 순환 구조</li>
+  </ol>
+  <p class="quiz-explain">순환 구조의 셀은 서로가 서로를 가리키므로 counter가 최소 1로 남아 0이 되지 않습니다. mark-sweep은 root에서 도달 가능한지를 보므로 이런 셀도 회수합니다.</p>
+</div>
+<div class="quiz" data-answer="1">
+  <p class="quiz-q">locks-and-keys에서 해제된 변수를 가리키던 다른 pointer로 접근하면 왜 오류가 검출될까요?</p>
+  <ol>
+    <li>해제할 때 모든 pointer의 주소가 nil로 바뀌기 때문</li>
+    <li>해제할 때 lock 값이 무효 값으로 바뀌어 pointer의 key와 일치하지 않기 때문</li>
+    <li>pointer가 tombstone을 거쳐 접근하기 때문</li>
+    <li>garbage collector가 그 pointer를 찾아 지우기 때문</li>
+  </ol>
+  <p class="quiz-explain">다른 pointer의 주소는 그대로 남지만, 접근할 때마다 key와 heap 변수의 lock을 비교합니다. 해제 시 lock이 무효 값으로 바뀌었으므로 일치하지 않아 run-time 오류로 처리됩니다.</p>
+</div>
+</section>
+
+<section id="optional">
+<h2>11. Optional Types</h2>
+<p>변수에 지금 값이 없음을 나타내야 할 때가 있습니다. 옛 언어는 0을 "값 없음"으로 썼지만 진짜 0과 구별할 수 없습니다. <span class="term">optional type</span>은 정상 값 또는 "값 없음"을 뜻하는 특별한 값을 가질 수 있는 type입니다. C#의 reference type(class)은 원래 <code>null</code>을 가질 수 있고, value type(struct)은 <code>int? x;</code>처럼 <code>?</code>를 붙여 optional로 만들며 <code>x == null</code>로 검사합니다. Swift도 비슷하지만 값 없음을 <code>nil</code>이라고 합니다. F#도 optional type을 지원합니다.</p>
+</section>
+
+<section id="type-checking">
+<h2>12. Type Checking과 Strong Typing</h2>
+<p>여기서는 subprogram을 매개변수를 피연산자로 받는 연산자로, 대입을 대상 변수와 식을 피연산자로 받는 이항 연산자로 일반화해서 생각합니다. <span class="term">type checking</span>은 연산자의 피연산자들이 <span class="term">compatible type</span>인지 확인하는 일입니다. compatible type은 그 연산자에 맞는 type이거나, 언어 규칙상 compiler(또는 interpreter)가 만든 코드로 맞는 type으로 암묵적 변환할 수 있는 type입니다. 이 자동 변환이 <span class="term">coercion</span>입니다. Java에서 int와 float를 더하면 int 값이 float로 coercion됩니다. 맞지 않는 type의 피연산자에 연산자를 적용하는 것이 <span class="term">type error</span>입니다.</p>
+<p>type binding이 모두 static이면 type checking도 거의 static하게 할 수 있고, dynamic type binding이면 run time에 하는 <span class="term">dynamic type checking</span>이 필요합니다. 오류는 일찍 잡을수록 고치기 싸므로 compile time 검사가 낫습니다. 대신 프로그래머의 flexibility가 줄어듭니다. 한 셀에 시점마다 다른 type의 값을 담을 수 있는 union이 있으면, type checking을 하더라도 dynamic이어야 합니다. 그래서 C++처럼 모든 변수의 type이 static인 언어도 모든 type error를 static하게 잡지는 못합니다.</p>
+<p>언어가 <span class="term">strongly typed</span>라는 것은 type error를 <b>항상</b> 검출한다는 뜻입니다. 그러려면 compile time이든 run time이든 모든 피연산자의 type을 알 수 있어야 합니다.</p>
+<ul>
+  <li><b>C·C++</b> — type 검사를 하지 않는 union이 있으므로 strongly typed가 아닙니다.</li>
+  <li><b>ML, F#</b> — strongly typed입니다.</li>
+  <li><b>Java, C#</b> — 명시적 cast로 type error가 생길 수 있지만 암묵적으로 놓치는 경우는 없어 <b>거의</b> strongly typed입니다.</li>
+</ul>
+<p>coercion은 strong typing의 가치를 깎습니다. int 변수 <code>a</code>, <code>b</code>와 float 변수 <code>d</code>가 있을 때 <code>a + b</code>를 <code>a + d</code>로 잘못 써도, <code>a</code>가 float로 coercion될 뿐 오류가 검출되지 않습니다. coercion이 많은 C·C++는 coercion이 없는 ML·F#보다 덜 reliable하고, Java·C#은 대입 coercion이 C++의 절반이라 그 중간입니다(<a href="ch07.html">7장</a>).</p>
+<div class="quiz" data-answer="2">
+  <p class="quiz-q">C++의 모든 변수가 static type binding인데도 C++가 strongly typed가 아닌 이유는?</p>
+  <ol>
+    <li>compiler가 type 검사를 전혀 하지 않기 때문</li>
+    <li>dynamic scope를 쓰기 때문</li>
+    <li>type 검사를 하지 않는 union이 있기 때문</li>
+    <li>enumeration type이 없기 때문</li>
+  </ol>
+  <p class="quiz-explain">C·C++의 free union은 같은 셀을 다른 type으로 읽어도 검사하지 않으므로 type error를 놓칠 수 있습니다. strong typing은 type error를 항상 검출할 것을 요구합니다.</p>
+</div>
+</section>
+
+<section id="equivalence">
+<h2>13. Type Equivalence</h2>
+<p>미리 정의된 scalar type의 compatibility 규칙은 단순하지만, 배열·레코드 같은 구조 type은 coercion이 드물기 때문에 문제가 compatibility보다 <span class="term">type equivalence</span>입니다. 한 type의 피연산자를 다른 type의 자리에 coercion 없이 넣을 수 있으면 두 type은 equivalent합니다. 즉 coercion 없는 compatibility입니다. 가장 중요한 결과는 한쪽 값을 다른 쪽에 대입할 수 있다는 것입니다.</p>
+<div class="cols">
+  <div class="panel"><h5>Name type equivalence</h5><p class="small" style="margin:0">두 변수가 <b>같은 선언</b>에 있거나 <b>같은 type 이름</b>을 쓰는 선언에 있으면 equivalent합니다. type 이름만 비교하면 되므로 구현이 쉽지만 제약이 큽니다. 엄격하게 적용하면 정수의 subrange type 변수와 정수 변수도 equivalent가 아닙니다. 모든 type에 이름이 있어야 하므로, 이름 없는 type에는 compiler가 내부 이름을 붙입니다. 구조 type을 parameter로 주고받으려면 전역에서 한 번만 정의해야 합니다(초기 Pascal).</p></div>
+  <div class="panel"><h5>Structure type equivalence</h5><p class="small" style="margin:0">두 type의 <b>구조가 같으면</b> equivalent합니다. 더 유연하지만 구조 전체를 비교해야 해서 구현이 어렵습니다(자기 type을 참조하는 linked list를 생각해 보세요). 필드 이름만 다른 두 record, 첨자 범위가 0..10과 1..11인 두 배열, 철자만 다른 enumeration은 같은가 하는 질문도 생깁니다. 또 <code>Celsius</code>와 <code>Fahrenheit</code>가 둘 다 Float이면 섞어 쓸 수 있게 되어, 구조가 같은 type을 구별하지 못합니다.</p></div>
+</div>
+<h3>언어별 선택</h3>
+<ul>
+  <li><b>Ada</b> — 엄격한 name equivalence에 두 구성 요소를 더합니다. <span class="term">derived type</span>(<code>type Celsius is new Float;</code>)은 구조가 같아도 부모나 다른 type과 equivalent하지 않은 새 type이고, <span class="term">subtype</span>(<code>subtype Small_type is Integer range 0..99;</code>)은 부모 type과 equivalent합니다. unconstrained array type의 객체에는 structure equivalence를 써서 <code>Vector (1..10)</code>과 <code>Vector (11..20)</code>이 equivalent합니다. 반대로 이름 없는 constrained 배열은 매우 엄격해서, <code>C, D : array (1..10) of Integer;</code>처럼 한 선언에 있어도 C와 D는 서로 다른 익명 type입니다. <code>type List_10 is array (1..10) of Integer;</code>로 이름을 붙이면 equivalent가 됩니다.</li>
+  <li><b>C</b> — <code>struct</code>, <code>enum</code>, <code>union</code> 선언은 매번 새 type을 만들므로 name equivalence이고, 배열 같은 나머지 nonscalar type은 structure equivalence입니다. <code>typedef</code>는 새 type이 아니라 기존 type의 새 이름입니다. 다른 파일에 정의된 struct·enum·union에는 structure equivalence를 쓰는 예외가 있는데, C++에는 이 예외가 없습니다.</li>
+  <li>Fortran, COBOL처럼 사용자가 type에 이름을 붙일 수 없는 언어에서는 name equivalence를 쓸 수 없습니다.</li>
+</ul>
+
+<div class="widget">
+  <div class="widget-title">Name equivalence vs structure equivalence 판정기</div>
+  <div class="widget-body">
+    <p class="hint">Ada 비슷한 선언에서 변수 두 개를 고르세요. 두 규칙의 판정과 그 근거를 보여 줍니다. structure equivalence의 애매한 부분(필드 이름, 첨자 범위)은 아래 선택으로 정할 수 있습니다.</p>
+    <div id="w-equiv"></div>
+  </div>
+</div>
+
+<div class="quiz" data-answer="1">
+  <p class="quiz-q">Ada에서 <code>type Celsius is new Float;</code>와 <code>type Fahrenheit is new Float;</code>로 선언한 두 type의 변수는?</p>
+  <ol>
+    <li>구조가 같으므로 equivalent하다.</li>
+    <li>derived type이므로 서로도, Float과도 equivalent하지 않다.</li>
+    <li>서로는 equivalent하지 않지만 Float과는 equivalent하다.</li>
+    <li>subtype이므로 Float과 equivalent하다.</li>
+  </ol>
+  <p class="quiz-explain">derived type은 구조가 같아도 부모를 포함한 어떤 type과도 equivalent하지 않은 새 type입니다. 단, <code>3.0</code> 같은 literal은 universal real type이라 어떤 floating-point type과도 equivalent합니다. Float과 equivalent한 것은 <code>subtype</code>입니다.</p>
+</div>
+</section>
+
+<section id="theory">
+<h2>14. Data Type 이론</h2>
+<p>type theory는 수학, 논리학, 컴퓨터 과학, 철학에 걸친 넓은 분야입니다. 컴퓨터 과학에서는 상용 언어의 data type을 다루는 실용 분야와 typed lambda calculus를 주로 다루는 추상 분야로 나뉩니다. 여기서는 data type 밑에 깔린 수학적 형식만 간단히 봅니다.</p>
+<p><span class="term">type system</span>은 type의 집합과 그 사용을 다스리는 규칙입니다. 형식 모델로는 3장의 attribute grammar 말고도 <span class="term">type map</span>이 있습니다. type map은 (변수 이름, type) 쌍의 집합으로, denotational semantics의 state와 비슷합니다. static type 언어에서는 compile 중에만 유지하면 되고(구체적으로는 symbol table), dynamic type checking을 하면 실행 중에도 유지해야 합니다.</p>
+<p>data type은 값의 집합이므로 집합 연산으로 새 type을 설명할 수 있습니다.</p>
+<div class="table-scroll">
+<table>
+  <tr><th>집합 연산</th><th>대응하는 type</th></tr>
+  <tr><td><b>finite mapping</b> — 유한한 domain 집합에서 range 집합으로 가는 함수</td><td>함수와 배열. 일반 배열은 정수 첨자를 원소 주소로, associative array는 hash 함수로 key를 주소로 사상합니다.</td></tr>
+  <tr><td><b>Cartesian product</b> S<sub>1</sub> × S<sub>2</sub> × … × S<sub>n</sub></td><td>tuple(Python, ML, Swift, F#). record도 비슷하지만 product에는 원소 이름이 없습니다. <code>struct intFloat { int myInt; float myFloat; }</code>는 int × float입니다.</td></tr>
+  <tr><td><b>union</b> S<sub>1</sub> ∪ S<sub>2</sub></td><td>union type</td></tr>
+  <tr><td><b>subset</b> — 규칙을 만족하는 원소의 집합</td><td>Ada의 subtype. 단, subtype은 부모의 연속된 원소여야 하고 수학적 집합은 순서가 없으므로 완벽한 모델은 아닙니다.</td></tr>
+</table>
+</div>
+<p>pointer는 type operator(C의 <code>*</code>)로 정의하지만 집합 연산으로 정의되지는 않습니다.</p>
+</section>
+
+<section id="summary">
+<h2>핵심 정리</h2>
+<ul class="summary">
+  <li><b>Primitive type</b> — 정수, floating-point, complex, decimal, Boolean, character. 수치 type은 대개 하드웨어가 직접 지원합니다.</li>
+  <li><b>String</b> — 핵심 설계 문제는 primitive인가 배열인가, 길이가 static·limited dynamic·dynamic 중 무엇인가입니다.</li>
+  <li><b>Enumeration</b> — 이름 붙인 상수로 readability를, 산술 금지와 범위 제한으로 reliability를 높입니다.</li>
+  <li><b>Array</b> — static, fixed stack-dynamic, fixed heap-dynamic, heap-dynamic의 네 범주가 있습니다. 원소 주소는 access function으로 계산하며, 첨자마다 덧셈과 곱셈이 하나씩 필요합니다.</li>
+  <li><b>Associative array</b> — key로 접근하는 (key, value) 쌍의 모음이며 hash로 구현합니다.</li>
+  <li><b>Record·tuple·list</b> — record는 이름 있는 필드를 offset으로 접근하고, tuple은 이름 없는 record, list는 functional 언어의 기본 구조입니다.</li>
+  <li><b>Union</b> — 한 위치에 시점마다 다른 type을 담습니다. tag가 없는 free union(C·C++)은 위험하고, discriminated union(ML, Haskell, F#)은 안전합니다.</li>
+  <li><b>Pointer</b> — 유연한 주소 지정과 dynamic storage 관리를 제공하지만 dangling pointer와 memory leakage가 생깁니다. tombstone, locks-and-keys, 그리고 암묵적 해제가 해결책입니다. Java·C#의 reference는 위험 없이 heap을 관리합니다.</li>
+  <li><b>Heap 관리</b> — 같은 크기의 셀은 쉽고 크기가 다르면 복잡합니다. reference counter는 eager·incremental이지만 순환 구조를 못 거두고, mark-sweep은 lazy하며 한 번에 오래 걸립니다.</li>
+  <li><b>Type checking과 strong typing</b> — strongly typed는 type error를 항상 검출한다는 뜻이며, coercion은 그 가치를 약하게 합니다.</li>
+  <li><b>Type equivalence</b> — name equivalence는 구현이 쉽지만 제약이 크고, structure equivalence는 유연하지만 구현이 어렵고 구조가 같은 type을 구별하지 못합니다.</li>
+</ul>
+</section>
+
+</main>
+<script src="assets/ch06.js"></script>
+</body>
+</html>

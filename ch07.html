@@ -1,0 +1,461 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>7장 · Expression과 Assignment — PL Lab</title>
+<link rel="stylesheet" href="assets/style.css">
+<script src="assets/app.js"></script>
+<style>
+  /* 7장 전용: 평가가 끝난 부분식 값, 접히는 표 */
+  .chip-val { background: var(--green-soft); color: var(--green); border-radius: 4px; padding: 0 3px; font-weight: 700; }
+  .widget details summary { cursor: pointer; color: var(--ink-2); font-size: 14px; }
+  .widget .chips button.chip { font: inherit; font-family: var(--mono); font-size: 13px; color: var(--ink-2); }
+  .widget .chips button.chip:hover { border-color: var(--accent); color: var(--accent); }
+</style>
+</head>
+<body data-chapter="7">
+<main>
+
+<header class="chapter-head">
+  <p class="eyebrow">Chapter 7 · Expressions and Assignment Statements</p>
+  <h1>Expression과 Assignment</h1>
+  <p class="lead">프로그램이 하는 계산은 결국 expression으로 적힙니다. 같은 <code>a + b * c</code>라도 연산자를 어떤 순서로 적용하는지, 피연산자를 어느 쪽부터 가져오는지, 타입이 다를 때 무엇을 무엇으로 바꾸는지에 따라 결과가 달라집니다. 이 장에서는 expression의 semantics를 정하는 규칙들과, 명령형 언어의 중심인 assignment 문의 여러 모양을 살펴봅니다.</p>
+  <div class="objectives">
+    <h4>이 장을 마치면</h4>
+    <ul>
+      <li>operator precedence와 associativity가 연산 순서를 어떻게 정하는지 설명하고, 언어마다 다른 규칙으로 식을 직접 괄호 칠 수 있습니다.</li>
+      <li>operand evaluation order와 functional side effect가 만나면 왜 결과가 구현마다 달라지는지, referential transparency가 무엇인지 말할 수 있습니다.</li>
+      <li>narrowing·widening conversion, coercion과 cast를 구분하고 mixed-mode expression의 장단점을 따질 수 있습니다.</li>
+      <li>short-circuit evaluation이 언제 오류를 막고 언제 오류를 숨기는지 예를 들 수 있습니다.</li>
+      <li>compound·unary assignment, assignment expression, multiple assignment의 semantics를 단계별로 따라갈 수 있습니다.</li>
+    </ul>
+  </div>
+</header>
+
+<section id="intro">
+<h2>1. 들어가며</h2>
+<p><span class="term">expression</span>은 프로그래밍 언어에서 계산을 적는 기본 수단입니다. expression의 syntax는 <a href="ch03.html">3장</a>에서 BNF로 적는 법을 보았으니, 이 장에서는 그 <b>의미</b>를 다룹니다. expression을 평가하는 과정을 이해하려면 두 가지 순서를 알아야 합니다.</p>
+<ul>
+  <li><b>연산자를 적용하는 순서</b> — 언어의 precedence와 associativity 규칙이 정합니다.</li>
+  <li><b>피연산자를 평가하는 순서</b> — 언어 설계자가 정하지 않고 구현에 맡기는 경우가 많습니다. 그러면 같은 프로그램이 구현마다 다른 값을 낼 수 있습니다.</li>
+</ul>
+<p>그 밖에도 타입이 맞지 않을 때의 처리(coercion), short-circuit evaluation 같은 문제가 있습니다.</p>
+<p>명령형 언어의 핵심은 <span class="term">assignment statement</span>입니다. assignment의 목적은 변수의 값, 곧 프로그램의 상태를 바꾸는 side effect를 일으키는 것입니다. 함수형 언어에도 이름에 값을 묶는 선언이 있지만, 그것은 side effect가 없다는 점에서 assignment와 다릅니다.</p>
+</section>
+
+<section id="arith">
+<h2>2. 산술식과 연산자 평가 순서</h2>
+<p>초기 고급 언어의 가장 큰 목표 하나가 수학·과학·공학에서 쓰는 산술식을 자동으로 계산하는 것이었습니다. 그래서 프로그래밍 언어의 산술식은 수학의 관례를 대부분 물려받았습니다. 산술식은 연산자, 피연산자, 괄호, 함수 호출로 이루어집니다.</p>
+<ul>
+  <li>피연산자 수에 따라 <span class="term">unary</span>(1개), <span class="term">binary</span>(2개), <span class="term">ternary</span>(3개) 연산자로 나눕니다.</li>
+  <li>대부분 언어의 binary 연산자는 피연산자 사이에 오는 <span class="term">infix</span>입니다. Scheme과 Lisp은 모든 연산자가 앞에 오는 <span class="term">prefix</span>이고, Perl에도 prefix 연산자가 몇 있습니다.</li>
+  <li>unary 연산자는 대개 prefix지만, C 계열의 <code>++</code>와 <code>--</code>는 prefix로도 postfix로도 쓸 수 있습니다.</li>
+</ul>
+<p>산술식을 구현하려면 피연산자를 (보통 메모리에서) 가져오는 일과 그 위에서 연산을 실행하는 일, 두 가지를 해야 합니다. 이와 관련된 설계 문제는 다음과 같습니다.</p>
+<ul>
+  <li>연산자 precedence 규칙은 무엇인가?</li>
+  <li>연산자 associativity 규칙은 무엇인가?</li>
+  <li>피연산자 평가 순서는 어떤가?</li>
+  <li>피연산자 평가의 side effect에 제한이 있는가?</li>
+  <li>사용자가 연산자를 overloading할 수 있는가?</li>
+  <li>expression 안에서 어떤 타입 섞기가 허용되는가?</li>
+</ul>
+
+<h3>Precedence</h3>
+<p><code>a + b * c</code>에서 a, b, c가 3, 4, 5라고 해 봅시다. 왼쪽부터 계산하면 (3 + 4) × 5 = 35이고, 오른쪽부터 계산하면 3 + 4 × 5 = 23입니다. 수학에서는 오래전부터 연산자마다 우선 순위를 두고, 이 계층에 따라 계산 순서를 정해 왔습니다. 곱셈이 덧셈보다 먼저라는 규칙이 그 예입니다.</p>
+<p><span class="term">operator precedence</span> 규칙은 서로 다른 수준의 연산자 중 무엇을 먼저 평가할지 정합니다. 흔한 명령형 언어들은 수학을 바탕으로 했기 때문에 규칙이 거의 같습니다. 거듭제곱이 있으면 가장 높고, 그다음이 같은 수준의 곱셈·나눗셈, 그다음이 같은 수준의 binary 덧셈·뺄셈입니다.</p>
+<p>unary 덧셈·뺄셈을 두는 언어도 많습니다. unary <code>+</code>는 아무 일도 하지 않아서 <span class="term">identity operator</span>라고 부르며, C++를 두고는 역사적 우연일 뿐 쓸모가 없다는 평도 있습니다. unary <code>-</code>는 부호를 바꿉니다. Java와 C#에서는 unary minus가 <code>short</code>와 <code>byte</code> 피연산자를 <code>int</code>로 바꾸는 효과도 냅니다.</p>
+<p>unary minus와 binary 연산자의 상대적 순서는 <code>- a / b</code>나 <code>- a * b</code>에서는 결과에 영향을 주지 않지만, <code>- a ** b</code>에서는 영향을 줍니다. 흔한 언어 중 거듭제곱 연산자가 있는 Fortran, Ruby, Visual Basic, Ada는 모두 거듭제곱을 unary minus보다 높게 두므로 <code>- A ** B</code>는 <code>-(A ** B)</code>입니다.</p>
+<div class="table-scroll">
+<table>
+  <tr><th></th><th>Ruby</th><th>C 계열</th></tr>
+  <tr><td>가장 높음</td><td><code>**</code></td><td>postfix <code>++</code>, <code>--</code></td></tr>
+  <tr><td></td><td>unary <code>+</code>, <code>-</code></td><td>prefix <code>++</code>, <code>--</code>, unary <code>+</code>, <code>-</code></td></tr>
+  <tr><td></td><td><code>*</code>, <code>/</code>, <code>%</code></td><td><code>*</code>, <code>/</code>, <code>%</code></td></tr>
+  <tr><td>가장 낮음</td><td>binary <code>+</code>, <code>-</code></td><td>binary <code>+</code>, <code>-</code></td></tr>
+</table>
+</div>
+<p><code>%</code>는 두 정수를 받아 첫째를 둘째로 나눈 나머지를 냅니다. APL은 연산자의 precedence가 모두 같은 수준이라는 점에서 특이합니다. 이 내용은 바로 다음에 나옵니다.</p>
+
+<h3>Associativity</h3>
+<p><code>a - b + c - d</code>처럼 같은 수준의 연산자가 이웃해 있으면(<b>이웃한다</b>는 것은 피연산자 하나를 사이에 두고 있다는 뜻입니다) precedence 규칙만으로는 순서가 정해지지 않습니다. 이때 쓰는 것이 <span class="term">associativity</span> 규칙입니다. <b>left associativity</b>면 왼쪽 연산자를, <b>right associativity</b>면 오른쪽 연산자를 먼저 평가합니다.</p>
+<ul>
+  <li>흔한 언어에서는 대부분 왼쪽에서 오른쪽으로 결합합니다. Java의 <code>a - b + c</code>는 왼쪽 연산자부터 계산합니다.</li>
+  <li>거듭제곱은 오른쪽으로 결합하는 경우가 있습니다. Fortran과 Ruby에서 <code>A ** B ** C</code>는 오른쪽 <code>**</code>부터 계산합니다. 반면 Visual Basic의 거듭제곱 <code>^</code>는 왼쪽 결합입니다.</li>
+  <li>C 계열에서 <code>++</code>, <code>--</code>, unary <code>+</code>, <code>-</code>는 오른쪽 결합이고, <code>*</code>, <code>/</code>, <code>%</code>, binary <code>+</code>, <code>-</code>는 왼쪽 결합입니다. Ruby는 <code>**</code>만 오른쪽 결합입니다.</li>
+  <li>APL은 모든 연산자가 같은 precedence이므로 순서가 전적으로 associativity로 정해지고, 그 규칙은 모든 연산자에 대해 <b>오른쪽에서 왼쪽</b>입니다. <code>A × B + C</code>는 덧셈을 먼저 하므로 A, B, C가 3, 4, 5이면 값은 27입니다.</li>
+</ul>
+<p>덧셈처럼 수학적으로 결합법칙이 성립하는 연산자라면 associativity는 값에 영향을 주지 않습니다. compiler는 이 성질을 이용해 연산 순서를 바꿔 조금 더 빠른 코드를 만들기도 합니다. 그런데 컴퓨터의 floating-point 연산은 실수 연산의 근사일 뿐이어서, 결합법칙이 정확히 성립하려면 모든 피연산자와 중간 결과가 정확히 표현되어야 합니다. 정수 덧셈도 결합법칙이 깨질 수 있습니다. <code>A + B + C + D</code>에서 A와 C가 아주 큰 양수이고 B와 D가 절댓값이 아주 큰 음수라면, A + B는 overflow가 나지 않지만 A + C는 납니다. 이런 식을 compiler가 재배열하면 값이 달라집니다.</p>
+
+<h3>괄호</h3>
+<p>괄호를 치면 precedence와 associativity를 바꿀 수 있습니다. 괄호 친 부분은 이웃한 괄호 밖 부분보다 먼저 계산됩니다. <code>(A + B) * C</code>에서는 덧셈이 먼저이고, 위의 overflow 예는 <code>(A + B) + (C + D)</code>로 적어 피할 수 있습니다.</p>
+<p>괄호가 있는 언어라면 precedence 규칙을 아예 없애고 모든 연산자를 한 방향으로 결합하게 한 뒤, 원하는 순서는 괄호로 적게 할 수도 있습니다. 규칙을 외울 필요가 없으니 단순하지만, 식을 쓰기가 번거롭고 읽기도 훨씬 어려워집니다. APL의 설계자 Ken Iverson이 고른 방식이 이것입니다.</p>
+
+<div class="widget">
+  <div class="widget-title">Precedence·associativity 놀이터</div>
+  <div class="widget-body">
+    <p class="hint">언어 규칙을 고르고 식과 변수 값을 바꿔 보세요. 위쪽에 이 규칙대로 완전히 괄호를 친 모양이 나오고, "다음"을 누르면 연산자가 적용되는 순서대로 tree의 노드가 값으로 바뀝니다. APL에서는 <code>*</code> 대신 <code>×</code>, <code>/</code> 대신 <code>÷</code>로 보여 줍니다. 아래 예시 칩을 눌러 같은 식이 언어마다 어떻게 묶이는지 비교해 보세요.</p>
+    <div id="w-prec"></div>
+  </div>
+</div>
+
+<div class="quiz" data-answer="1">
+  <p class="quiz-q">APL에서 A, B, C가 각각 2, 3, 4일 때 <code>A × B - C</code>의 값은 무엇일까요?</p>
+  <ol>
+    <li>2. 곱셈을 먼저 해서 6 − 4입니다.</li>
+    <li>−2. 뺄셈을 먼저 해서 2 × (3 − 4)입니다.</li>
+    <li>2. APL은 왼쪽부터 계산합니다.</li>
+    <li>오류. APL에서는 괄호가 반드시 필요합니다.</li>
+  </ol>
+  <p class="quiz-explain">APL은 모든 연산자의 precedence가 같고 associativity는 오른쪽에서 왼쪽입니다. 그래서 가장 오른쪽 연산자인 뺄셈 3 − 4 = −1을 먼저 하고, 그다음 2 × (−1) = −2를 계산합니다.</p>
+</div>
+
+<div class="quiz" data-answer="3">
+  <p class="quiz-q">Ruby에서 <code>- 2 ** 2</code>의 값과 그 이유로 알맞은 것은?</p>
+  <ol>
+    <li>4. unary minus가 가장 높은 precedence이기 때문입니다.</li>
+    <li>4. 같은 수준이라 왼쪽부터 결합하기 때문입니다.</li>
+    <li>−4. <code>**</code>가 왼쪽 결합이기 때문입니다.</li>
+    <li>−4. <code>**</code>가 unary minus보다 precedence가 높기 때문입니다.</li>
+  </ol>
+  <p class="quiz-explain">Ruby(그리고 Fortran, Visual Basic, Ada)에서는 거듭제곱이 unary minus보다 먼저이므로 <code>-(2 ** 2)</code> = −4입니다. 결합 방향은 같은 수준의 연산자가 이웃할 때의 문제여서 여기서는 상관이 없습니다.</p>
+</div>
+
+<h3>연산자를 메서드로: Ruby와 Lisp</h3>
+<p>Ruby는 리터럴을 포함한 모든 값이 객체인 순수 객체 지향 언어입니다. 산술·관계·대입 연산자는 물론 배열 indexing, shift, bitwise 연산자까지 모두 <b>메서드</b>로 구현되어 있습니다. <code>a + b</code>는 <code>a</code>가 가리키는 객체의 <code>+</code> 메서드를 <code>b</code>를 인자로 호출하는 것입니다. 그 결과 응용 프로그램이 이 연산자들을 다시 정의할 수 있습니다. C++와 Ada에서도 연산자는 실제로는 함수 호출로 구현됩니다.</p>
+<p>Lisp도 모든 산술·논리 연산을 subprogram이 수행하지만, 그 subprogram을 직접 호출하는 형태로 적어야 합니다. C의 <code>a + b * c</code>는 Lisp에서 <code>(+ a (* b c))</code>입니다. 여기서 <code>+</code>와 <code>*</code>는 함수 이름입니다.</p>
+
+<h3>Conditional expression</h3>
+<p>C 계열 언어에는 if-then-else를 식으로 쓰는 <span class="term">conditional expression</span>이 있습니다.</p>
+<pre>average = (count == 0) ? 0 : sum / count;</pre>
+<p><code>?</code> 앞의 식이 참이면 전체 값은 <code>?</code>와 <code>:</code> 사이 식의 값이고, 거짓이면 <code>:</code> 뒤 식의 값입니다. 두 부분 모두 생략할 수 없으며, <code>?:</code>는 ternary 연산자입니다. 다른 식이 올 수 있는 곳이면 어디든 쓸 수 있고, C 계열 외에 Perl, JavaScript, Ruby에도 있습니다.</p>
+</section>
+
+<section id="operand">
+<h2>3. 피연산자 평가 순서와 side effect</h2>
+<p>변수인 피연산자는 메모리에서 값을 가져와 평가합니다. 상수는 같은 방식일 수도 있고, 기계어 명령 안에 들어 있어서 메모리에 접근하지 않을 수도 있습니다. 괄호 친 식이 피연산자라면 그 안의 연산자를 모두 평가해야 값을 쓸 수 있습니다.</p>
+<p>피연산자 평가에 side effect가 없다면 어느 쪽부터 평가해도 결과가 같습니다. 문제가 되는 것은 side effect가 있을 때뿐입니다.</p>
+
+<h3>Functional side effect</h3>
+<p>함수가 매개변수나 전역 변수를 바꾸는 것을 <span class="term">functional side effect</span>라고 합니다. <code>a + fun(a)</code>에서 <code>fun</code>이 <code>a</code>를 바꾸지 않는다면 두 피연산자의 평가 순서는 상관없습니다. 그런데 <code>fun</code>이 10을 돌려주면서 매개변수를 20으로 바꾼다면 이야기가 달라집니다.</p>
+<pre>a = 10;
+b = a + fun(a);</pre>
+<ul>
+  <li><code>a</code>를 먼저 가져오면 10 + 10 = <b>20</b>입니다.</li>
+  <li><code>fun(a)</code>를 먼저 평가하면 그사이 <code>a</code>가 20이 되어 20 + 10 = <b>30</b>입니다.</li>
+</ul>
+<p>전역 변수를 바꾸는 함수에서도 마찬가지입니다.</p>
+<pre>int a = 5;
+int fun1() { a = 17; return 3; }
+void main() { a = a + fun1(); }</pre>
+<p><code>a</code>를 먼저 평가하면 8, 함수 호출을 먼저 평가하면 20이 됩니다. 수학의 함수에는 side effect가 없습니다. 수학에는 변수라는 개념이 없기 때문이고, 함수형 언어도 같습니다. 그래서 이런 함수는 문맥과 상관없이 의미가 정해지고, 명령형 언어의 함수보다 훨씬 이해하기 쉽습니다.</p>
+
+<h3>두 가지 해결책, 그리고 둘 다 완벽하지 않은 이유</h3>
+<div class="grid">
+  <div class="card"><h4>functional side effect를 금지한다</h4><p>C와 C++처럼 subprogram이 모두 함수인 언어에서는, 값을 여러 개 돌려주려면 struct에 담아 돌려줘야 하고 함수 안에서 전역 변수에 접근하는 것도 막아야 합니다. 유연성이 크게 줄고, 매개변수 전달 대신 전역 변수로 속도를 얻는 기법(compiler가 symbol table을 전역으로 쓰는 경우처럼)도 쓸 수 없습니다.</p></div>
+  <div class="card"><h4>평가 순서를 언어 정의에 못 박는다</h4><p>compiler 최적화 기법 중에는 피연산자 평가 순서를 바꾸는 것들이 있는데, 순서를 보장하면 함수 호출이 낀 식에서는 그런 최적화를 쓸 수 없습니다. Java는 이 길을 택해, 피연산자가 왼쪽에서 오른쪽 순서로 평가되는 것처럼 보이도록 보장합니다.</p></div>
+</div>
+
+<h3>Referential transparency</h3>
+<p>프로그램 안에서 값이 같은 두 식을 어디서든 서로 바꿔 써도 프로그램의 동작이 달라지지 않으면, 그 프로그램은 <span class="term">referential transparency</span>를 가진다고 합니다. referentially transparent한 함수의 값은 오직 매개변수로만 정해집니다(매개변수를 평가하는 순서에도 좌우되지 않습니다).</p>
+<pre>result1 = (fun(a) + b) / (fun(a) - c);
+temp = fun(a);
+result2 = (temp + b) / (temp - c);</pre>
+<p><code>fun</code>에 side effect가 없다면 <code>result1</code>과 <code>result2</code>는 같습니다. 하지만 <code>fun</code>이 <code>b</code>나 <code>c</code>에 1을 더한다면 두 값이 달라질 수 있고, 그 side effect가 referential transparency를 깨뜨립니다. 이런 프로그램은 의미를 파악하기가 훨씬 쉽다는 것이 가장 큰 장점입니다. 순수 함수형 언어의 프로그램은 변수가 없으므로 referentially transparent합니다. 자세한 내용은 <a href="ch15.html">15장</a>에서 다룹니다.</p>
+
+<div class="widget">
+  <div class="widget-title">평가 순서에 따라 값이 바뀌는 식</div>
+  <div class="widget-body">
+    <p class="hint">시나리오를 고르고 "왼쪽 먼저"와 "오른쪽 먼저"를 바꿔 가며 단계를 넘겨 보세요. 변수 표에서 노란 칸이 방금 값이 바뀐 변수입니다. referential transparency 시나리오에서는 <code>fun</code>의 side effect를 바꾸면 <code>result1</code>과 <code>result2</code>가 같아지는 경우와 달라지는 경우를 표로 비교할 수 있습니다.</p>
+    <div id="w-side"></div>
+  </div>
+</div>
+
+<div class="quiz" data-answer="2">
+  <p class="quiz-q">위젯의 referential transparency 시나리오에서 <code>fun</code>이 <code>b</code>에 1을 더하고 피연산자를 왼쪽부터 평가하면 <code>result1</code>과 <code>result2</code>가 같게 나옵니다. 이것으로 알 수 있는 것은?</p>
+  <ol>
+    <li><code>b</code>에 대한 side effect는 referential transparency를 깨뜨리지 않는다.</li>
+    <li>Java처럼 평가 순서를 정하면 side effect가 사라진다.</li>
+    <li>이번에는 우연히 결과가 같았을 뿐, 순서를 바꾸면 달라지므로 <code>fun(a)</code>를 <code>temp</code>로 바꿔 쓰는 것이 안전하다고 할 수 없다.</li>
+    <li><code>result2</code> 쪽이 항상 옳은 값이다.</li>
+  </ol>
+  <p class="quiz-explain">왼쪽부터 평가하면 첫 번째 <code>fun(a)</code>가 <code>b</code>를 바꾼 뒤 곧바로 <code>+ b</code>를 읽으므로 <code>temp</code> 판과 같은 값이 나옵니다. 오른쪽부터 평가하면 분모의 <code>fun(a)</code>가 먼저 <code>b</code>를 바꾸고 분자에서 <code>fun(a)</code>가 한 번 더 바꾸므로 결과가 달라집니다. 같은 값의 식을 바꿔 써도 되는지가 문맥(평가 순서)에 좌우된다면 referential transparency가 없는 것입니다.</p>
+</div>
+</section>
+
+<section id="overload">
+<h2>4. Overloaded operator</h2>
+<p>산술 연산자는 여러 용도로 쓰입니다. <code>+</code>는 정수 덧셈과 floating-point 덧셈에 모두 쓰이고, Java에서는 문자열 연결에도 쓰입니다. 이렇게 연산자 하나를 여러 의미로 쓰는 것을 <span class="term">operator overloading</span>이라고 하며, readability와 reliability를 해치지 않는 한 받아들여진다고 봅니다.</p>
+<h3>위험한 예: C++의 <code>&amp;</code></h3>
+<p>binary <code>&amp;</code>는 bitwise AND이지만, unary <code>&amp;</code>는 변수의 주소를 내는 <b>address-of</b> 연산자입니다(<code>x = &amp;y;</code>). 전혀 관계없는 두 연산에 같은 기호를 쓰면 읽기 어렵고, bitwise AND의 첫 피연산자를 빠뜨리는 오타를 compiler가 address-of로 해석해 버려 잡아내지 못합니다. 거의 모든 언어의 minus도 비슷한 문제가 있어서, binary로 쓰려다 첫 피연산자를 빠뜨리면 unary로 읽힙니다. 다만 두 의미가 가까우므로 readability는 크게 나빠지지 않습니다. ML은 unary minus에 물결표(<code>~</code>), binary minus에 대시를 써서 이 문제를 줄였습니다.</p>
+<h3>사용자 정의 overloading</h3>
+<p>C++, C#, F#처럼 abstract data type(<a href="ch11.html">11장</a>)을 지원하는 언어 중에는 프로그래머가 연산자를 더 overloading할 수 있는 것이 있습니다. 예를 들어 정수와 정수 배열 사이의 <code>*</code>를 "배열의 각 원소에 정수를 곱한다"로 정의할 수 있고, compiler는 피연산자 타입을 보고 알맞은 정의를 고릅니다.</p>
+<div class="grid">
+  <div class="card"><h4>잘 쓰면 읽기 쉬워진다</h4><p>행렬 타입에 <code>+</code>와 <code>*</code>를 정의하면 <code>MatrixAdd(MatrixMult(A, B), MatrixMult(C, D))</code> 대신 <code>A * B + C * D</code>라고 쓸 수 있습니다.</p></div>
+  <div class="card"><h4>잘못 쓰면 읽기 어려워진다</h4><p><code>+</code>를 곱셈으로 정의하는 것을 막을 방법이 없습니다. 읽는 사람은 <code>*</code>의 뜻을 알려면 피연산자 타입과 연산자 정의를 모두 찾아야 하고, 그 정의가 다른 파일에 있을 수도 있습니다. 여러 팀이 같은 연산자를 다르게 overloading하면 합치기 전에 정리해야 합니다.</p></div>
+</div>
+<p>C++에서도 멤버 연산자 <code>.</code>와 scope 연산자 <code>::</code> 같은 몇 가지는 overloading할 수 없습니다. 연산자 overloading은 Java에 들어가지 않았다가 C#에서 다시 나타났습니다.</p>
+
+<div class="quiz" data-answer="0">
+  <p class="quiz-q">C++에서 <code>x = y &amp; z;</code>를 쓰려다 <code>x = &amp; z;</code>로 잘못 쳤습니다. 무엇이 일어날까요?</p>
+  <ol>
+    <li>unary <code>&amp;</code>(address-of)로 해석되어 compiler가 오류로 잡지 못할 수 있다.</li>
+    <li>피연산자가 하나 모자라므로 compiler가 반드시 syntax error를 낸다.</li>
+    <li>실행할 때 bitwise AND가 0과 z 사이에서 계산된다.</li>
+    <li>C++에서는 <code>&amp;</code>를 overloading할 수 없으므로 아무 문제가 없다.</li>
+  </ol>
+  <p class="quiz-explain">같은 기호가 unary로는 주소 연산자, binary로는 bitwise AND입니다. 첫 피연산자를 빠뜨리면 다른 뜻의 올바른 식이 되어 버리므로(타입이 맞는다면) compiler가 실수를 알아채지 못합니다. overloading이 reliability를 해치는 대표적인 예입니다.</p>
+</div>
+</section>
+
+<section id="conversion">
+<h2>5. 형 변환</h2>
+<p>형 변환은 <span class="term">narrowing</span>과 <span class="term">widening</span> 두 가지로 나뉩니다.</p>
+<ul>
+  <li><b>narrowing conversion</b> — 원래 타입의 모든 값을 근사로라도 담을 수 없는 타입으로 바꿉니다. Java에서 <code>double</code>을 <code>float</code>으로 바꾸는 것이 그렇습니다. 안전하지 않을 때가 있어서, 값의 크기가 바뀌기도 합니다. Java에서 1.3E25를 정수로 바꾸면 원래 값과 아무 관계없는 결과가 나옵니다.</li>
+  <li><b>widening conversion</b> — 원래 타입의 모든 값을 적어도 근사로는 담을 수 있는 타입으로 바꿉니다. Java의 <code>int</code> → <code>float</code>이 예입니다. 크기가 대략 보존되므로 거의 항상 안전합니다.</li>
+</ul>
+<p>widening도 정확도를 잃을 수 있습니다. 32bit 정수는 십진 9자리 이상을 담지만, 32bit floating-point는 exponent에 bit를 쓰기 때문에 유효숫자가 7자리 정도입니다. 그래서 정수를 floating-point로 바꾸면 두 자리쯤 정밀도를 잃을 수 있습니다. 배열·record 같은 비원시 타입의 변환은 더 복잡하며, subclass를 subtype으로 보는 문제는 <a href="ch12.html">12장</a>에서 다룹니다.</p>
+
+<h3>Expression 안의 coercion</h3>
+<p>피연산자 타입이 서로 다른 연산을 허용하는 식을 <span class="term">mixed-mode expression</span>이라고 합니다. 컴퓨터에는 타입이 다른 두 피연산자를 받는 연산이 없으므로, 이런 식을 허용하는 언어는 암묵적 변환 규칙을 정해야 합니다. <a href="ch05.html">5장</a>에서 본 것처럼 compiler나 런타임이 알아서 하는 암묵적 변환이 <span class="term">coercion</span>이고, 프로그래머가 명시적으로 요청하는 변환은 <b>explicit conversion</b> 또는 <span class="term">cast</span>라고 부릅니다.</p>
+<p>coercion을 넓게 허용할지에 대해서는 의견이 갈립니다. 반대하는 쪽은 type checking의 이점이 줄어든다고 걱정하고, 찬성하는 쪽은 제약이 유연성을 해친다고 봅니다.</p>
+<pre>int a;
+float b, c, d;
+. . .
+d = b * a;     /* 원래는 b * c를 쓰려 했다 */</pre>
+<p>Java는 mixed-mode expression을 허용하므로 이 오타를 잡지 못하고 <code>a</code>를 <code>float</code>으로 바꾸는 코드를 넣을 뿐입니다. 이렇게 오류 검출이 줄기 때문에 F#, Ada, ML은 mixed-mode expression을 허용하지 않습니다. 정수와 floating-point를 한 식에서 섞을 수 없습니다. 그 밖의 흔한 언어는 대부분 제한이 없습니다.</p>
+<div class="callout warn">
+  <span class="callout-title">PL/I: coercion이 지나치면</span>
+  PL/I에서는 문자열 변수를 정수와 산술 연산할 수 있었습니다. 실행 중에 문자열에서 숫자를 찾고, 소수점이 있으면 floating-point로 보고 다른 피연산자도 바꿨습니다. type 검사와 변환을 모두 실행 시간에 해야 하므로 비싸고, binary 연산자가 거의 어떤 타입의 조합이든 받아들이니 프로그래머의 실수를 잡아낼 수도 없습니다.
+</div>
+<p>C 계열에는 <code>int</code>보다 작은 정수 타입이 있습니다(Java에서는 <code>byte</code>와 <code>short</code>). 이런 피연산자는 거의 모든 연산자 앞에서 <code>int</code>로 바뀝니다.</p>
+<pre>byte a, b, c;
+. . .
+a = b + c;</pre>
+<p><code>b</code>와 <code>c</code>를 <code>int</code>로 바꿔 <code>int</code> 덧셈을 하고, 그 합을 다시 <code>byte</code>로 바꿔 <code>a</code>에 넣습니다. 요즘 메모리 크기를 생각하면, 아주 많이 저장해야 하는 경우가 아니면 <code>byte</code>와 <code>short</code>를 쓸 이유가 별로 없습니다.</p>
+
+<h3>Explicit type conversion</h3>
+<p>대부분의 언어는 widening과 narrowing 모두 명시적으로 변환하는 수단을 제공하며, 명시적 narrowing으로 값이 크게 바뀌면 경고를 내기도 합니다. C 계열에서는 원하는 타입을 괄호에 넣어 식 앞에 붙입니다: <code>(int)angle</code>. 괄호를 쓰는 이유 하나는 C에 <code>long int</code>처럼 두 단어로 된 타입 이름이 있기 때문입니다. ML과 F#의 cast는 <code>float(sum)</code>처럼 함수 호출 모양입니다.</p>
+
+<h3>Expression의 오류</h3>
+<p>언어가 static이든 dynamic이든 type checking을 한다면 피연산자 타입 오류는 생기지 않습니다. coercion에서 생기는 오류는 위에서 보았고, 나머지는 컴퓨터 산술의 한계와 산술 자체의 한계에서 옵니다. 가장 흔한 것은 결과가 저장할 칸에 담기지 않는 <span class="term">overflow</span>(너무 큼)와 <span class="term">underflow</span>(너무 작음)이고, 수학에서 허용되지 않는 0으로 나누기도 있습니다. 이런 실행 시간 오류를 exception이라고도 하며, 이를 다루는 언어 기능은 <a href="ch14.html">14장</a>에서 봅니다.</p>
+
+<div class="widget">
+  <div class="widget-title">Widening·narrowing 변환기 (Java 규칙)</div>
+  <div class="widget-body">
+    <p class="hint">값과 두 타입을 고르면 그 변환이 widening인지 narrowing인지, Java가 대입할 때 자동으로 해 주는지, 실제로 어떤 값이 되는지 보여 줍니다. 정수 타입은 two's complement bit도 함께 보여 줍니다. <code>int 123456789 → float</code>처럼 widening인데도 값이 바뀌는 경우를 찾아보세요.</p>
+    <div id="w-conv"></div>
+  </div>
+</div>
+
+<div class="quiz" data-answer="2">
+  <p class="quiz-q">Java에서 <code>int</code>를 <code>float</code>으로 바꾸는 변환에 대한 설명으로 옳은 것은?</p>
+  <ol>
+    <li>narrowing이므로 cast 없이는 대입할 수 없다.</li>
+    <li>widening이므로 값이 언제나 정확히 보존된다.</li>
+    <li>widening이지만 float의 유효숫자가 약 7자리라서 큰 정수는 정밀도를 잃을 수 있다.</li>
+    <li>narrowing이고 값의 크기 자체가 바뀔 수 있다.</li>
+  </ol>
+  <p class="quiz-explain">float은 int의 모든 값을 근사로는 담을 수 있으므로 widening이고 Java는 자동으로 해 줍니다. 하지만 123456789는 float으로 123456792가 됩니다. 크기는 보존되지만 아래 자리가 틀어지는, widening의 정밀도 손실입니다.</p>
+</div>
+</section>
+
+<section id="relbool">
+<h2>6. 관계식과 Boolean 식</h2>
+<h3>Relational expression</h3>
+<p><span class="term">relational operator</span>는 두 피연산자의 값을 비교하는 연산자이고, 관계 연산자 하나와 피연산자 둘로 이루어진 식이 relational expression입니다. 언어에 Boolean 타입이 없는 경우를 빼면 값은 Boolean입니다. 관계 연산자는 보통 여러 타입에 overloading되어 있어서, 정수 비교처럼 간단할 수도, 문자열 비교처럼 복잡할 수도 있습니다. 쓸 수 있는 피연산자 타입은 대개 수, 문자열, enumeration입니다.</p>
+<p>같지 않음을 C 계열은 <code>!=</code>, Fortran 95 이후는 <code>.NE.</code>나 <code>&lt;&gt;</code>, ML과 F#은 <code>&lt;&gt;</code>로 적습니다. Fortran I이 영어 약자를 쓴 것은 당시 천공기에 <code>&gt;</code>, <code>&lt;</code> 기호가 없었기 때문입니다.</p>
+<p>JavaScript와 PHP에는 <code>===</code>와 <code>!==</code>가 더 있습니다. <code>==</code>와 비슷하지만 피연산자를 coercion하지 않습니다. JavaScript에서 <code>"7" == 7</code>은 문자열을 수로 바꾸므로 참이고, <code>"7" === 7</code>은 거짓입니다. Ruby는 coercion하는 같음에 <code>==</code>, 하지 않는 같음에 <code>eql?</code>을 쓰고, <code>===</code>는 case 문의 when 절에서만 씁니다(<a href="ch08.html">8장</a>).</p>
+<p>관계 연산자는 언제나 산술 연산자보다 precedence가 낮습니다. 그래서 <code>a + 1 &gt; 2 * b</code>는 양쪽 산술식을 먼저 계산합니다.</p>
+
+<h3>Boolean expression</h3>
+<p>Boolean expression은 Boolean 변수·상수, relational expression, Boolean 연산자로 이루어집니다. 연산자는 보통 AND, OR, NOT이고, 배타적 OR이나 동치를 두기도 합니다. 수학의 Boolean 대수에서는 AND와 OR의 precedence가 같지만, C 계열은 AND를 OR보다 높게 둡니다. 곱셈을 AND에, 덧셈을 OR에 대응시킨 데서 나왔을 수 있습니다. 산술식이 관계식의 피연산자가 되고 관계식이 Boolean 식의 피연산자가 되므로, 세 부류의 연산자는 서로 다른 precedence 수준에 놓여야 합니다.</p>
+<div class="table-scroll">
+<table>
+  <tr><th></th><th>C 계열 연산자</th></tr>
+  <tr><td>가장 높음</td><td>postfix <code>++</code>, <code>--</code></td></tr>
+  <tr><td></td><td>unary <code>+</code>, <code>-</code>, prefix <code>++</code>, <code>--</code>, <code>!</code></td></tr>
+  <tr><td></td><td><code>*</code>, <code>/</code>, <code>%</code></td></tr>
+  <tr><td></td><td>binary <code>+</code>, <code>-</code></td></tr>
+  <tr><td></td><td><code>&lt;</code>, <code>&gt;</code>, <code>&lt;=</code>, <code>&gt;=</code></td></tr>
+  <tr><td></td><td><code>==</code>, <code>!=</code></td></tr>
+  <tr><td></td><td><code>&amp;&amp;</code></td></tr>
+  <tr><td>가장 낮음</td><td><code>||</code></td></tr>
+</table>
+</div>
+<p>C99 이전의 C에는 Boolean 타입이 없었습니다. 수나 문자 값을 쓰되 0을 거짓, 0이 아닌 모든 값을 참으로 보고, 관계식과 Boolean 식의 결과는 정수 0이나 1입니다. 그 결과 다음 식이 올바른 C입니다.</p>
+<pre>a &gt; b &gt; c</pre>
+<p>관계 연산자는 왼쪽 결합이므로 <code>a &gt; b</code>를 먼저 계산해 0이나 1을 얻고, 그 값을 <code>c</code>와 비교합니다. <code>b</code>와 <code>c</code>를 비교하는 일은 일어나지 않습니다. 위의 precedence 놀이터에서 <code>a = 5, b = 4, c = 3</code>으로 직접 확인해 보세요.</p>
+<p>Perl과 Ruby에는 AND·OR가 두 벌 있습니다. <code>&amp;&amp;</code>와 <code>and</code>, <code>||</code>와 <code>or</code>입니다. 철자로 쓴 쪽이 precedence가 더 낮고, <code>and</code>와 <code>or</code>는 서로 같은 수준인 반면 <code>&amp;&amp;</code>는 <code>||</code>보다 높습니다. 비산술 연산자까지 합치면 C 계열에는 연산자가 40개 넘게, precedence 수준이 적어도 14개 있습니다.</p>
+<p>readability를 생각하면 언어에 Boolean 타입이 있는 편이 낫습니다(<a href="ch06.html">6장</a>). 수를 Boolean 피연산자로 쓰면 의도했든 아니든 어떤 산술식이든 Boolean 연산자의 피연산자가 될 수 있으므로 오류 검출이 줄어듭니다.</p>
+
+<div class="quiz" data-answer="1">
+  <p class="quiz-q">C에서 a, b, c가 각각 1, 2, 3일 때 <code>a &lt; b &lt; c</code>와 <code>c &gt; b &gt; a</code>의 값은?</p>
+  <ol>
+    <li>둘 다 1. 수학과 같은 뜻이기 때문이다.</li>
+    <li>앞의 것은 1, 뒤의 것은 0.</li>
+    <li>둘 다 0.</li>
+    <li>둘 다 compile 오류.</li>
+  </ol>
+  <p class="quiz-explain"><code>a &lt; b &lt; c</code>는 <code>(1 &lt; 2) &lt; 3</code> → <code>1 &lt; 3</code> → 1입니다. <code>c &gt; b &gt; a</code>는 <code>(3 &gt; 2) &gt; 1</code> → <code>1 &gt; 1</code> → 0입니다. 수학적으로는 둘 다 참인 관계인데도 결과가 다릅니다. 앞의 것이 1인 것도 우연일 뿐입니다.</p>
+</div>
+</section>
+
+<section id="shortcircuit">
+<h2>7. Short-circuit evaluation</h2>
+<p><span class="term">short-circuit evaluation</span>은 피연산자나 연산자를 모두 평가하지 않고도 결과를 정하는 평가 방식입니다. <code>(13 * a) * (b / 13 - 1)</code>은 a가 0이면 뒤쪽과 상관없이 0이지만, 산술식에서는 이런 지름길을 실행 중에 알아내기 어려워 쓰지 않습니다. 반면 <code>(a &gt;= 0) &amp;&amp; (b &lt; 10)</code>은 a가 음수이면 뒤쪽과 상관없이 거짓이고, 이것은 실행 중에 쉽게 알아낼 수 있습니다.</p>
+<h3>Short-circuit이 오류를 막는 경우</h3>
+<p>Java에 short-circuit evaluation이 없다고 가정하고 배열 <code>list</code>(원소 <code>listlen</code>개)에서 <code>key</code>를 찾는 loop를 봅시다.</p>
+<pre>index = 0;
+while ((index &lt; listlen) &amp;&amp; (list[index] != key))
+  index = index + 1;</pre>
+<p>두 관계식을 항상 모두 평가한다면, <code>key</code>가 <code>list</code>에 없을 때 <code>index == listlen</code>인 반복에서 <code>list[listlen]</code>을 참조하게 되어 subscript 범위 오류로 프로그램이 끝납니다. short-circuit evaluation이면 첫 피연산자가 거짓일 때 둘째를 건너뛰므로 문제가 없습니다.</p>
+<h3>Short-circuit이 오류를 숨기는 경우</h3>
+<p>short-circuit evaluation과 expression의 side effect가 함께 있으면 미묘한 오류가 생깁니다. 건너뛴 부분에 side effect가 있으면 그 side effect는 전체를 평가할 때만 일어나기 때문입니다.</p>
+<pre>(a &gt; b) || ((b++) / 3)</pre>
+<p>여기서 <code>b</code>는 <code>a &lt;= b</code>일 때만 바뀝니다. 이 식을 평가할 때마다 <code>b</code>가 늘어난다고 가정한 프로그램은 틀린 답을 냅니다.</p>
+<p>C 계열의 <code>&amp;&amp;</code>와 <code>||</code>는 short-circuit이지만, bitwise 연산자 <code>&amp;</code>와 <code>|</code>도 Boolean 값에 쓸 수 있고 이것들은 short-circuit이 아닙니다. 물론 bitwise 연산자가 보통의 Boolean 연산자와 같은 결과를 내는 것은 피연산자가 모두 0이나 1일 때뿐입니다. Ruby, Perl, ML, F#, Python의 논리 연산자는 모두 short-circuit으로 평가됩니다.</p>
+
+<div class="widget">
+  <div class="widget-title">Short-circuit evaluation 추적</div>
+  <div class="widget-body">
+    <p class="hint">시나리오와 연산자를 고른 뒤 단계를 넘겨 보세요. "건너뜀" 단계는 short-circuit 때문에 평가하지 않은 피연산자입니다. 표 검색 loop에서 <code>&amp;</code>를 고르고 key를 9로 두면 마지막 반복에서 범위 밖 index를 읽다가 오류가 납니다. 위쪽 칩에서 변수를 몇 번 읽었는지도 비교해 보세요.</p>
+    <div id="w-sc"></div>
+  </div>
+</div>
+
+<div class="quiz" data-answer="3">
+  <p class="quiz-q">Java에서 <code>if (p != null &amp; p.size() &gt; 0)</code>라고 썼습니다. <code>p</code>가 null일 때 일어나는 일은?</p>
+  <ol>
+    <li>왼쪽이 거짓이므로 오른쪽을 건너뛰고 if의 본문을 실행하지 않는다.</li>
+    <li><code>&amp;</code>는 Boolean에 쓸 수 없으므로 compile 오류다.</li>
+    <li>오른쪽을 먼저 평가하므로 결과가 구현마다 다르다.</li>
+    <li><code>&amp;</code>는 short-circuit이 아니므로 <code>p.size()</code>도 평가되어 실행 중 오류가 난다.</li>
+  </ol>
+  <p class="quiz-explain"><code>&amp;</code>는 Boolean 피연산자에도 쓸 수 있지만 두 피연산자를 모두 평가합니다. 왼쪽이 거짓이어도 <code>p.size()</code>를 호출하므로 null 참조 오류가 납니다. 안전하게 쓰려면 <code>&amp;&amp;</code>를 써야 합니다. Java는 피연산자를 왼쪽부터 평가하도록 정해 두었습니다.</p>
+</div>
+</section>
+
+<section id="assign">
+<h2>8. Assignment statement</h2>
+<p>assignment statement는 명령형 언어의 중심 구조로, 실행 중에 변수에 묶인 값을 바꾸는 수단입니다. 가장 단순한 모양부터 여러 변형까지 차례로 봅니다.</p>
+
+<h3>Simple assignment</h3>
+<p>요즘 쓰이는 언어는 거의 다 등호 <code>=</code>를 대입 연산자로 씁니다. 그러려면 같음 비교에는 다른 기호(<code>==</code> 등)를 써야 혼동이 없습니다. ALGOL 60은 <code>:=</code>를 대입 연산자로 써서 이 혼동을 피했고, Ada도 이를 따릅니다. Fortran과 Ada에서는 대입이 독립된 문장으로만 쓰일 수 있고 대상도 변수 하나로 제한되지만, 다른 언어들에는 여러 변형이 있습니다.</p>
+
+<h3>Conditional target</h3>
+<p>Perl은 대입의 대상 자리에 조건식을 허용합니다.</p>
+<pre>($flag ? $count1 : $count2) = 0;</pre>
+<p><code>$flag</code>가 참이면 <code>$count1</code>에, 거짓이면 <code>$count2</code>에 0을 대입하는 if-else와 같습니다.</p>
+
+<h3>Compound assignment operator</h3>
+<p><code>a = a + b</code>처럼 대상 변수가 오른쪽 식의 첫 피연산자로도 나오는 흔한 모양을 줄여 쓰는 것이 <span class="term">compound assignment operator</span>입니다. ALGOL 68이 처음 도입했고, C가 조금 다른 모양으로 받아들인 뒤 다른 C 계열 언어, Perl, JavaScript, Python, Ruby에 들어갔습니다. binary 연산자 뒤에 <code>=</code>를 붙여 <code>sum += value;</code>처럼 쓰며, 이는 <code>sum = sum + value;</code>와 같습니다. 대부분의 binary 연산자에 대해 이런 판이 있습니다.</p>
+
+<h3>Unary assignment operator</h3>
+<p>C 계열, Perl, JavaScript의 <code>++</code>와 <code>--</code>는 증가·감소와 대입을 합친 것입니다. 식 안에서도 쓰고, 그 자체로 대입문이 되기도 합니다.</p>
+<div class="table-scroll">
+<table>
+  <tr><th>문장</th><th>같은 뜻</th></tr>
+  <tr><td><code>sum = ++ count;</code></td><td><code>count = count + 1; sum = count;</code> (먼저 증가)</td></tr>
+  <tr><td><code>sum = count ++;</code></td><td><code>sum = count; count = count + 1;</code> (나중에 증가)</td></tr>
+  <tr><td><code>count ++;</code></td><td><code>count = count + 1;</code> (대입처럼 보이지 않지만 대입문)</td></tr>
+</table>
+</div>
+<p>unary 연산자 두 개가 같은 피연산자에 붙으면 오른쪽에서 왼쪽으로 결합합니다. <code>- count ++</code>는 <code>(- count) ++</code>가 아니라 <code>- (count ++)</code>여서, <code>count</code>를 증가시킨 뒤 (증가 전 값에) 부호를 바꿉니다.</p>
+<p>C가 처음 구현된 PDP-11에는 autoincrement·autodecrement addressing mode가 있어서, 이 연산자들이 PDP-11을 본떠 만들어졌다고 추측하기 쉽습니다. 하지만 C의 이 연산자들은 첫 PDP-11보다 먼저 설계된 B 언어에서 물려받은 것입니다.</p>
+
+<h3>Assignment as an expression</h3>
+<p>C 계열, Perl, JavaScript에서 대입문은 대입한 값을 결과로 냅니다. 그래서 식으로, 다른 식의 피연산자로 쓸 수 있습니다. 대입 연산자를 왼쪽 피연산자를 바꾸는 side effect가 있는 binary 연산자처럼 다루는 설계입니다.</p>
+<pre>while ((ch = getchar()) != EOF) { ... }</pre>
+<p>다음 글자를 읽어 <code>ch</code>에 넣고, 그 값을 <code>EOF</code>와 비교합니다. 대입 연산자의 precedence가 관계 연산자보다 낮으므로 괄호가 꼭 있어야 합니다. 괄호가 없으면 <code>getchar()</code>와 <code>EOF</code>를 먼저 비교하고 그 결과 0이나 1을 <code>ch</code>에 넣습니다.</p>
+<p>이 설계의 단점은 expression side effect가 하나 더 생긴다는 것입니다. side effect가 있는 식은 수학에서처럼 값을 나타내는 것으로 읽히지 않고, 순서가 이상한 명령의 나열로 읽어야 합니다. <code>a = b + (c = d / b) - 1</code>은 "<code>d / b</code>를 <code>c</code>에 넣고, <code>b + c</code>를 임시 값에 넣고, 그 값에서 1을 뺀 것을 <code>a</code>에 넣는다"는 명령들입니다.</p>
+<p>대입을 binary 연산자로 다루면 <code>sum = count = 0;</code> 같은 다중 대상 대입이 저절로 됩니다. 오른쪽 결합이므로 <code>count</code>에 0을 먼저 넣고 그 값을 <code>sum</code>에 넣습니다. Python에서도 이 모양이 허용됩니다.</p>
+<div class="callout warn">
+  <span class="callout-title"><code>if (x = y)</code></span>
+  <code>if (x == y)</code>를 <code>if (x = y)</code>로 잘못 쳐도 C compiler는 오류로 잡지 못합니다. 관계식을 검사하는 대신 <code>x</code>에 대입된 값(<code>y</code>의 값)을 검사합니다. 대입을 보통 binary 연산자처럼 동작하게 한 결정과, 뜻이 전혀 다른 두 연산자에 <code>=</code>와 <code>==</code>처럼 비슷한 기호를 쓴 결정이 겹친 결과입니다. Java와 C#은 if 문에 boolean 식만 허용하므로 이 문제가 없습니다.
+</div>
+
+<h3>Multiple assignment</h3>
+<p>Perl과 Ruby 같은 근래의 언어는 대상도 여럿, 원천도 여럿인 대입문을 제공합니다.</p>
+<pre>($first, $second, $third) = (20, 40, 60);
+($first, $second) = ($second, $first);</pre>
+<p>첫 줄은 세 변수에 차례로 20, 40, 60을 넣습니다. 둘째 줄은 프로그래머가 임시 변수를 만들지 않고도 두 값을 정확히 맞바꿉니다. 오른쪽 값을 모두 구한 다음에 대입하기 때문입니다. Ruby의 가장 단순한 multiple assignment도 비슷하되 양쪽에 괄호를 치지 않습니다(<code>a, b = b, a</code>).</p>
+
+<div class="widget">
+  <div class="widget-title">대입문의 여러 모양 따라가기</div>
+  <div class="widget-body">
+    <p class="hint">칩을 눌러 예제를 불러오거나 코드를 직접 고쳐 보세요(C 계열 문법에 Perl의 조건부 대상, list 대입, Ruby식 <code>a, b = b, a</code>를 더한 작은 interpreter입니다). 단계마다 변수를 읽고 쓰는 순서가 나옵니다. "Perl list 대입"과 "순서대로 교환(실패)"을 비교해 보세요.</p>
+    <div id="w-assign"></div>
+  </div>
+</div>
+
+<div class="quiz" data-answer="1">
+  <p class="quiz-q"><code>count</code>가 5일 때 <code>x = - count ++;</code>를 실행한 뒤 <code>x</code>와 <code>count</code>는?</p>
+  <ol>
+    <li>x = −6, count = 6</li>
+    <li>x = −5, count = 6</li>
+    <li>x = −4, count = −4</li>
+    <li>x = −5, count = −4</li>
+  </ol>
+  <p class="quiz-explain">unary 연산자 둘이 한 피연산자에 붙으면 오른쪽부터 결합하므로 <code>-(count++)</code>입니다. 후위 <code>++</code>의 값은 증가 전 값 5이고 <code>count</code>는 6이 됩니다. 그 5에 부호를 바꿔 x는 −5입니다.</p>
+</div>
+
+<div class="quiz" data-answer="0">
+  <p class="quiz-q"><code>b</code>가 2, <code>d</code>가 8일 때 C에서 <code>a = b + (c = d / b) - 1;</code>을 실행하면?</p>
+  <ol>
+    <li>c = 4, a = 5</li>
+    <li>c = 4, a = 3</li>
+    <li>c = 3, a = 5</li>
+    <li>대입은 식 안에 쓸 수 없으므로 오류</li>
+  </ol>
+  <p class="quiz-explain">괄호 안의 대입이 <code>c</code>에 8 / 2 = 4를 넣고, 대입식의 값 4가 피연산자가 됩니다. 2 + 4 − 1 = 5가 <code>a</code>에 들어갑니다. 식으로 쓰인 대입은 이렇게 여러 명령을 하나의 식에 숨깁니다.</p>
+</div>
+
+<h3>함수형 언어의 대입</h3>
+<p>순수 함수형 언어의 식별자는 모두 값의 이름일 뿐이어서 값이 바뀌지 않습니다. ML은 <code>val cost = quantity * price;</code>처럼 <code>val</code> 선언으로 이름을 값에 묶습니다. 뒤에서 <code>cost</code>를 다시 <code>val</code>로 선언하면 이전 것과 관계없는 새 이름이 생기고 이전 것은 가려집니다. F#의 <code>let</code>도 비슷한데, <code>let</code>은 새 scope를 만들고 <code>val</code>은 만들지 않는다는 차이가 있습니다. 자세한 내용은 <a href="ch15.html">15장</a>에서 다룹니다.</p>
+</section>
+
+<section id="mixed">
+<h2>9. Mixed-mode assignment</h2>
+<p>대입문도 mixed mode인 경우가 많습니다. 설계 질문은 "식의 타입이 대입받는 변수의 타입과 같아야 하는가, 아니면 일부 불일치에 coercion을 쓸 수 있는가"입니다.</p>
+<ul>
+  <li><b>C, C++, Perl</b> — mixed-mode expression과 비슷한 규칙을 씁니다. 대부분의 타입 조합이 허용되고 coercion이 자유롭게 일어납니다.</li>
+  <li><b>Java, C#</b> — 필요한 coercion이 widening일 때만 mixed-mode assignment를 허용합니다. <code>int</code> 값을 <code>float</code> 변수에 넣을 수는 있지만 그 반대는 안 됩니다. 가능한 조합의 절반을 막는 단순한 방법으로 C·C++보다 reliability를 높였습니다. 예외가 하나 있는데, 범위 안의 정수 리터럴을 <code>char</code>, <code>byte</code>, <code>short</code> 변수에 넣을 때는 narrowing이 일어나지만 오류가 생길 수 없습니다.</li>
+  <li><b>Python, Ruby</b> — 타입이 변수가 아니라 객체에 붙어 있으므로 mixed-mode assignment라는 것이 없습니다.</li>
+  <li><b>함수형 언어</b> — 대입이 값에 이름을 붙이는 것뿐이므로 역시 mixed-mode assignment가 없습니다.</li>
+</ul>
+
+<div class="quiz" data-answer="2">
+  <p class="quiz-q">Java에서 <code>double d = 3.7; int i;</code>일 때 가능한 대입문은?</p>
+  <ol>
+    <li><code>i = d;</code> — 소수 부분은 자동으로 버려진다.</li>
+    <li><code>i = d;</code> — 반올림해서 4가 들어간다.</li>
+    <li><code>i = (int) d;</code> — narrowing이므로 cast로 명시해야 하고, 3이 들어간다.</li>
+    <li><code>d = i;</code>도 <code>i = d;</code>도 모두 cast가 필요하다.</li>
+  </ol>
+  <p class="quiz-explain"><code>double</code> → <code>int</code>는 narrowing이므로 Java는 대입에서 자동으로 바꾸지 않습니다. cast <code>(int)</code>로 명시하면 0 쪽으로 잘라 3이 됩니다. 반대 방향 <code>d = i;</code>는 widening이라 cast 없이 됩니다.</p>
+</div>
+</section>
+
+<section id="summary">
+<h2>핵심 정리</h2>
+<ul class="summary">
+  <li><b>연산자 평가 순서</b> — precedence가 서로 다른 수준의 순서를, associativity가 같은 수준에서 이웃한 연산자의 순서를 정합니다. 흔한 언어는 대부분 왼쪽 결합이고, 거듭제곱은 오른쪽 결합인 경우가 있습니다. APL은 precedence가 하나뿐이고 모두 오른쪽에서 왼쪽입니다. 괄호는 두 규칙보다 우선합니다.</li>
+  <li><b>연산자의 구현</b> — Ruby는 연산자가 모두 메서드라서 다시 정의할 수 있고, Lisp은 연산을 함수 호출로 직접 적습니다. conditional expression <code>?:</code>는 if-then-else를 식으로 씁니다.</li>
+  <li><b>피연산자 평가 순서와 side effect</b> — 함수가 매개변수나 전역 변수를 바꾸면 피연산자 평가 순서에 따라 식의 값이 달라집니다. side effect를 금지하거나 순서를 정하는 해결책은 각각 유연성과 최적화를 희생합니다. Java는 왼쪽부터 평가하도록 정했습니다.</li>
+  <li><b>Referential transparency</b> — 같은 값의 식을 어디서든 바꿔 써도 동작이 같은 성질입니다. side effect가 이를 깨뜨리고, 순수 함수형 프로그램은 이 성질을 가집니다.</li>
+  <li><b>Operator overloading</b> — 적절하면 readability를 높이지만, C++의 <code>&amp;</code>처럼 관계없는 의미를 한 기호에 싣거나 사용자가 엉뚱하게 정의하면 readability와 reliability를 해칩니다.</li>
+  <li><b>형 변환</b> — widening은 거의 안전하지만 정밀도를 잃을 수 있고, narrowing은 값의 크기까지 바꿀 수 있습니다. 암묵적 변환이 coercion, 명시적 변환이 cast입니다. mixed-mode expression은 편하지만 type checking의 오류 검출을 줄입니다.</li>
+  <li><b>관계식·Boolean 식</b> — 관계 연산자는 산술 연산자보다 낮고, C 계열은 AND를 OR보다 높게 둡니다. Boolean 타입이 없던 C에서는 <code>a &gt; b &gt; c</code>가 뜻밖의 의미로 통과합니다.</li>
+  <li><b>Short-circuit evaluation</b> — 결과가 정해지면 나머지를 평가하지 않습니다. 범위 검사 같은 오류를 막아 주지만, 건너뛴 부분의 side effect에 기대는 코드는 틀리게 됩니다. C 계열의 <code>&amp;</code>, <code>|</code>는 short-circuit이 아닙니다.</li>
+  <li><b>Assignment의 변형</b> — conditional target, compound assignment, unary assignment(<code>++</code>, <code>--</code>), assignment expression, multiple assignment가 있습니다. 대입을 식으로 허용하면 쓰기는 편하지만 side effect가 늘고 <code>if (x = y)</code> 같은 실수를 잡지 못합니다.</li>
+  <li><b>Mixed-mode assignment</b> — C·C++·Perl은 coercion을 자유롭게 하고, Java·C#은 widening만 허용합니다. 타입이 객체에 붙는 Python·Ruby와 함수형 언어에는 이 개념이 없습니다.</li>
+</ul>
+</section>
+
+</main>
+<script src="assets/ch07.js"></script>
+</body>
+</html>

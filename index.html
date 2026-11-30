@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Sebesta의 Concepts of Programming Languages를 따라가며 직접 눌러 보고 배우는 한국어 프로그래밍 언어론 학습 자료">
+<title>PL Lab — 직접 눌러 보며 배우는 프로그래밍 언어론</title>
+<link rel="stylesheet" href="assets/style.css">
+<script src="assets/app.js"></script>
+<style>
+  .parts { display: grid; gap: 10px; margin: 18px auto 6px; }
+  .part {
+    display: flex; align-items: center; gap: 12px; text-align: left; width: 100%;
+    padding: 10px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); cursor: pointer;
+  }
+  .part:hover, .part.on { border-color: var(--accent); }
+  .part.on { background: var(--accent-soft); }
+  .part .tag { font-family: var(--mono); font-size: 11px; padding: 2px 8px; border-radius: 999px; flex: none; width: 76px; text-align: center; white-space: nowrap; }
+  .part .tag.blue { background: var(--blue-soft); color: var(--blue); }
+  .part .tag.green { background: var(--green-soft); color: var(--green); }
+  .part .tag.yellow { background: var(--yellow-soft); color: var(--yellow); }
+  .part .tag.purple { background: var(--purple-soft); color: var(--purple); }
+  .part .tag.red { background: var(--red-soft); color: var(--red); }
+  .part .tag.accent { background: var(--accent-soft); color: var(--accent); }
+  .part b { display: block; font-size: 15.5px; }
+  .part small { color: var(--ink-3); font-size: 13.5px; }
+  .part .chs { margin-left: auto; font-family: var(--mono); font-size: 12.5px; color: var(--accent); white-space: nowrap; padding-left: 8px; }
+  @media (max-width: 520px) { .part .tag { display: none; } }
+  .overall { display: flex; align-items: center; gap: 12px; margin: 10px auto 0; font-size: 14px; color: var(--ink-2); }
+  .overall .track { flex: 1; height: 8px; border-radius: 999px; background: var(--surface-2); overflow: hidden; border: 1px solid var(--line); }
+  .overall .fill { height: 100%; background: var(--green); width: 0; transition: width .3s; }
+</style>
+</head>
+<body data-chapter="0">
+<main>
+
+<section class="hero">
+  <p class="eyebrow">Concepts of Programming Languages 따라가기</p>
+  <h1>직접 눌러 보며 배우는 <em>프로그래밍 언어론</em></h1>
+  <p class="lead">언어는 왜 지금의 모습이 되었을까요? 이름과 binding, 타입, 제어 구조, subprogram, 객체, 동시성, 함수형·논리형 패러다임까지 16개 장으로 나눠 정리했습니다. 각 장에는 개념을 직접 실행해 볼 수 있는 실습 위젯과 이해를 확인하는 퀴즈가 들어 있습니다.</p>
+  <div class="overall"><span id="overall-text">0 / 16 장 완료</span><div class="track"><div class="fill" id="overall-fill"></div></div></div>
+</section>
+
+<section id="map">
+<h2>전체 지도</h2>
+<p>이 책은 특정 언어 하나를 가르치지 않습니다. 여러 언어가 같은 문제를 어떻게 다르게 풀었는지 비교하면서, 언어를 이루는 구성 요소와 그 설계 선택(design issue)을 살펴봅니다. 묶음을 누르면 해당 장이 아래 목록에서 강조됩니다.</p>
+<div class="parts" id="parts"></div>
+<p class="small muted center">1~4장으로 기초를 잡은 뒤 5~12장에서 명령형 언어의 구성 요소를 아래에서 위로 쌓아 올리고, 13~16장에서 동시성·예외와 다른 패러다임으로 넓혀 갑니다.</p>
+</section>
+
+<section id="chapters">
+<h2>장 목록</h2>
+<div class="chapter-grid wide" id="chapter-grid"></div>
+</section>
+
+<section id="how">
+<h2>이렇게 공부하세요</h2>
+<div class="grid">
+  <div class="card"><h4>1. 설계 질문을 따라가기</h4><p>각 장은 "이 구성 요소를 설계할 때 무엇을 정해야 하는가"라는 design issue 목록으로 시작합니다. 언어별 예시는 그 질문에 대한 서로 다른 답입니다.</p></div>
+  <div class="card"><h4>2. 위젯은 꼭 직접 조작</h4><p>같은 코드를 scope 규칙이나 parameter passing 방식만 바꿔 실행해 보고, 결과가 왜 달라지는지 확인해 보세요.</p></div>
+  <div class="card"><h4>3. 퀴즈로 확인</h4><p>절 끝의 퀴즈를 풀고 장 끝의 "핵심 정리"로 복습합니다. 다 읽은 장은 완료로 표시해 두면 진도가 이 브라우저에 저장됩니다.</p></div>
+</div>
+<div class="callout">
+  <span class="callout-title">표기에 대해</span>
+  binding, scope, activation record, closure 같은 주요 용어는 영어 그대로 썼습니다. 실제 문서와 코드에서 만나는 형태로 익히는 편이 낫기 때문입니다. 약자는 처음 나올 때 풀어서 적었습니다.
+</div>
+<p class="small muted">이 자료는 Robert W. Sebesta의 <i>Concepts of Programming Languages</i> (12th ed.)의 장 구성을 따라 핵심 개념을 요약·재구성한 학습 노트입니다. 자세한 내용과 연습문제는 원서를 참고하세요.</p>
+</section>
+
+</main>
+<script>
+(function () {
+  'use strict';
+  const { h, store, CHAPTERS } = CL;
+  const done = store.get('done', []);
+
+  const PARTS = [
+    { tag: '기초', color: 'blue', name: '언어를 보는 눈', desc: '평가 기준, 구현 방식, 언어의 역사', chs: [1, 2] },
+    { tag: '기술', color: 'purple', name: '언어를 기술하고 처리하기', desc: 'BNF와 semantics, lexer와 parser', chs: [3, 4] },
+    { tag: '구성 요소', color: 'green', name: '데이터와 계산', desc: '이름과 binding, 타입, 식, 제어 구조', chs: [5, 6, 7, 8] },
+    { tag: '추상화', color: 'yellow', name: '프로세스 추상화와 데이터 추상화', desc: 'subprogram과 그 구현, ADT, 객체', chs: [9, 10, 11, 12] },
+    { tag: '실행 제어', color: 'red', name: '동시성과 예외', desc: 'thread와 동기화, exception과 event', chs: [13, 14] },
+    { tag: '패러다임', color: 'accent', name: '명령형 밖의 언어', desc: '함수형 언어와 논리형 언어', chs: [15, 16] },
+  ];
+
+  const grid = document.getElementById('chapter-grid');
+  const cards = {};
+  CHAPTERS.forEach((c) => {
+    const a = h('a', { class: 'chapter-card' + (done.includes(c.n) ? ' done' : ''), href: c.file },
+      h('span', { class: 'num' }, 'Chapter ' + c.n),
+      h('h3', null, c.title),
+      h('p', null, c.desc));
+    cards[c.n] = a; grid.append(a);
+  });
+
+  const box = document.getElementById('parts');
+  const btns = PARTS.map((p, k) => {
+    const b = h('button', { class: 'part', type: 'button', onclick: () => pick(k) },
+      h('span', { class: 'tag ' + p.color }, p.tag),
+      h('span', null, h('b', null, p.name), h('small', null, p.desc)),
+      h('span', { class: 'chs' }, p.chs[0] + '–' + p.chs[p.chs.length - 1] + '장'));
+    box.append(b); return b;
+  });
+
+  let cur = -1;
+  function pick(k) {
+    cur = cur === k ? -1 : k;
+    btns.forEach((b, i) => b.classList.toggle('on', i === cur));
+    Object.entries(cards).forEach(([n, a]) => a.classList.toggle('hot', cur >= 0 && PARTS[cur].chs.includes(+n)));
+    if (cur >= 0) cards[PARTS[cur].chs[0]].scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }
+
+  document.getElementById('overall-text').textContent = done.length + ' / ' + CHAPTERS.length + ' 장 완료';
+  document.getElementById('overall-fill').style.width = (done.length / CHAPTERS.length * 100) + '%';
+})();
+</script>
+</body>
+</html>

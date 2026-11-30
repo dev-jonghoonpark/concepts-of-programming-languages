@@ -1,0 +1,444 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>16장 · Logic Programming 언어 — PL Lab</title>
+<link rel="stylesheet" href="assets/style.css">
+<script src="assets/app.js"></script>
+<style>
+  /* 16장 전용 */
+  .res-title { margin: 0 0 6px; font-size: 13px; letter-spacing: .04em; color: var(--ink-3); }
+  .res-lines { white-space: pre-wrap; word-break: break-word; font-size: 14.5px; }
+  .step-note.ok-note { background: var(--green-soft); }
+  .boxstrip { display: flex; gap: 10px; overflow-x: auto; padding: 2px 0 6px; }
+  .gbox { position: relative; flex: 1 0 180px; border: 2px solid var(--line); border-radius: 10px; padding: 26px 12px; background: var(--surface); font-family: var(--mono); font-size: 13px; text-align: center; word-break: break-word; }
+  .gbox.active { border-color: var(--accent); }
+  .gbox .port { position: absolute; font-size: 11px; line-height: 1.5; color: var(--ink-3); padding: 0 5px; border-radius: 6px; }
+  .p-call { top: 4px; left: 6px; } .p-call::before { content: "→ "; }
+  .p-exit { top: 4px; right: 6px; } .p-exit::after { content: " →"; }
+  .p-fail { bottom: 4px; left: 6px; } .p-fail::before { content: "← "; }
+  .p-redo { bottom: 4px; right: 6px; } .p-redo::after { content: " ←"; }
+  .gbox .port.on { color: var(--accent-ink); font-weight: 700; }
+  .gbox .port.on.call { background: var(--blue); }
+  .gbox .port.on.exit { background: var(--green); }
+  .gbox .port.on.fail { background: var(--red); }
+  .gbox .port.on.redo { background: var(--purple); }
+  .trace-scroll, .tree-scroll { max-height: 340px; overflow: auto; }
+  .trace-pre { margin: 0; border: 0; padding: 0; background: none; font-size: 12.5px; line-height: 1.55; }
+  .tl-exit { color: var(--green); } .tl-fail { color: var(--red); } .tl-redo { color: var(--purple); }
+  .tl-answer { color: var(--green); font-weight: 700; } .tl-no { color: var(--red); font-weight: 700; }
+  .tl.cur { background: var(--accent-soft); outline: 1px solid var(--accent); border-radius: 3px; }
+  .ptree, .ptree ul { list-style: none; margin: 0; padding-left: 14px; }
+  .ptree { padding-left: 0; }
+  .ptree li { margin: 3px 0; border-left: 1px dashed var(--line); padding-left: 8px; }
+  .pnode { font-family: var(--mono); font-size: 12.5px; }
+  .pnode .chip { font-size: 10.5px; padding: 0 6px; }
+  .pnode.cur { background: var(--accent-soft); outline: 1px solid var(--accent); border-radius: 4px; }
+  .pl-answers { margin: 0 0 10px; }
+  .mini-prog { font-size: 12px; max-height: 150px; overflow: auto; margin: 0; }
+  .widget .panel pre.mini-prog { background: var(--code-bg); border: 1px solid var(--line); padding: 8px 10px; }
+  .widget .seg { flex-wrap: wrap; max-width: 100%; }
+  .widget select { max-width: min(100%, 250px); }
+  .widget input[type="text"] { max-width: 100%; }
+</style>
+</head>
+<body data-chapter="16">
+<main>
+
+<header class="chapter-head">
+  <p class="eyebrow">Chapter 16 · Logic Programming Languages</p>
+  <h1>Logic Programming 언어</h1>
+  <p class="lead">logic programming은 "어떻게 계산할지"가 아니라 "답이 무엇을 만족해야 하는지"를 적습니다. 프로그램은 symbolic logic으로 적은 fact와 rule의 모음이고, 질문을 던지면 시스템이 logic의 추론 규칙으로 답을 찾습니다. 이 장에서는 그 바탕인 predicate calculus와 resolution을 살펴보고, Prolog가 unification과 backtracking으로 질문에 답하는 과정을 직접 따라갑니다.</p>
+  <div class="objectives">
+    <h4>이 장을 마치면</h4>
+    <ul>
+      <li>proposition, compound term, quantifier를 설명하고, proposition을 clausal form과 Horn clause로 적을 수 있습니다.</li>
+      <li>resolution 한 단계를 손으로 수행하고, unification과 instantiation이 왜 필요한지 말할 수 있습니다.</li>
+      <li>Prolog의 fact, rule, goal을 읽고, backward chaining·depth-first·backtracking으로 goal이 풀리는 순서를 trace(call, exit, redo, fail)로 예측할 수 있습니다.</li>
+      <li>Prolog로 append, reverse, member 같은 list 처리를 할 수 있습니다.</li>
+      <li>cut, closed-world assumption, negation 문제가 Prolog를 순수한 logic 언어에서 멀어지게 하는 이유를 설명할 수 있습니다.</li>
+    </ul>
+  </div>
+</header>
+
+<section id="intro">
+<h2>1. 도입</h2>
+<p><a href="ch15.html">15장</a>의 functional programming도 imperative 방식과 크게 달랐지만, 이 장의 방식은 또 다릅니다. 프로그램을 symbolic logic의 형태로 적고, logic의 추론 과정으로 결과를 얻습니다. 이런 프로그래밍을 <span class="term">logic programming</span>, 이런 언어를 <span class="term">logic programming language</span> 또는 <span class="term">declarative language</span>라고 합니다.</p>
+<p>logic 프로그램은 procedural하지 않고 <b>declarative</b>합니다. 원하는 결과의 명세만 적고, 그 결과를 만드는 자세한 절차는 적지 않습니다. 프로그램은 fact와 rule의 모음이고, 사용하는 방법은 질문을 던지는 것입니다. 시스템은 fact와 rule을 "참고해서" 답하는데, 실제 과정은 이 말이 풍기는 것보다 훨씬 복잡합니다. 이 장에서는 널리 쓰인 유일한 logic 언어인 Prolog를 다룹니다. 문법도 semantics도 imperative·functional 언어와 거의 닮지 않았습니다.</p>
+</section>
+
+<section id="predicate-calculus">
+<h2>2. Predicate calculus 맛보기</h2>
+<p>logic programming의 바탕은 formal logic입니다(<a href="ch03.html">3장</a>의 axiomatic semantics에서도 썼습니다). <span class="term">proposition</span>은 참일 수도 거짓일 수도 있는 논리적 진술로, 객체들과 그 사이의 관계로 이루어집니다. symbolic logic은 proposition을 표현하고, proposition 사이의 관계를 표현하고, 참이라고 가정한 proposition에서 새 proposition을 추론하는 방법을 기술합니다. 수학과도 가깝습니다. 수 이론과 집합론의 공리가 처음의 proposition이고, 거기서 추론한 것이 정리입니다. logic programming에 쓰는 것은 <span class="term">first-order predicate calculus</span>이고, 이 장에서는 줄여서 predicate calculus라고 부릅니다.</p>
+
+<h3>Proposition</h3>
+<p>proposition 안의 객체는 <span class="term">constant</span>(한 객체를 나타내는 symbol)나 <span class="term">variable</span>(때에 따라 다른 객체를 나타내는 symbol)인 단순한 term으로 나타냅니다. 이 variable은 imperative 언어의 변수보다 수학의 변수에 훨씬 가깝습니다.</p>
+<p>가장 단순한 <span class="term">atomic proposition</span>은 <span class="term">compound term</span>으로 이루어집니다. compound term은 수학적 relation의 원소 하나를 함수 표기처럼 적은 것으로, relation의 이름인 <span class="term">functor</span>와 parameter의 순서 있는 목록으로 구성됩니다.</p>
+<pre>man(jake)            ← {jake}는 relation man의 1-tuple
+like(bob, steak)     ← {bob, steak}는 relation like의 2-tuple
+man(fred)            ← 이제 man의 원소는 {jake}, {fred} 두 개</pre>
+<p>이 proposition들에는 고유한 의미가 없습니다. <code>like(bob, steak)</code>는 bob이 steak를 좋아한다는 뜻일 수도, 그 반대일 수도, bob이 어떤 면에서 steak와 비슷하다는 뜻일 수도 있습니다. 의미는 우리가 정합니다. proposition은 참이라고 <b>정의하는</b> 방식(fact)과 참인지 <b>알아내야 하는</b> 방식(query) 두 가지로 쓸 수 있습니다.</p>
+
+<h3>논리 연결자와 quantifier</h3>
+<p>compound proposition은 atomic proposition 둘 이상을 논리 연결자로 묶은 것입니다.</p>
+<div class="table-scroll">
+<table>
+  <tr><th>이름</th><th>기호</th><th>예</th><th>뜻</th></tr>
+  <tr><td>negation</td><td>¬</td><td>¬a</td><td>not a</td></tr>
+  <tr><td>conjunction</td><td>∩</td><td>a ∩ b</td><td>a and b</td></tr>
+  <tr><td>disjunction</td><td>∪</td><td>a ∪ b</td><td>a or b</td></tr>
+  <tr><td>equivalence</td><td>≡</td><td>a ≡ b</td><td>a는 b와 동치</td></tr>
+  <tr><td rowspan="2">implication</td><td>⊃</td><td>a ⊃ b</td><td>a이면 b</td></tr>
+  <tr><td>⊂</td><td>a ⊂ b</td><td>b이면 a</td></tr>
+</table>
+</div>
+<p>¬가 우선순위가 가장 높고, ∩, ∪, ≡가 ⊃, ⊂보다 높습니다. 그래서 <code>a ∩ ¬b ⊃ d</code>는 <code>(a ∩ (¬b)) ⊃ d</code>입니다.</p>
+<p>variable은 <span class="term">quantifier</span>로 도입할 때만 proposition에 나올 수 있습니다.</p>
+<ul>
+  <li><b>universal</b> <code>∀X.P</code> — 모든 X에 대해 P가 참입니다. <code>∀X.(woman(X) ⊃ human(X))</code>: X가 woman이면 X는 human이다.</li>
+  <li><b>existential</b> <code>∃X.P</code> — P를 참으로 만드는 X가 있습니다. <code>∃X.(mother(mary, X) ∩ male(X))</code>: mary에게는 아들이 있다.</li>
+</ul>
+<p>quantifier의 scope는 붙어 있는 atomic proposition이고, 괄호로 넓힐 수 있습니다. quantifier는 어떤 연산자보다 우선순위가 높습니다.</p>
+
+<h3>Clausal form</h3>
+<p>지금까지의 predicate calculus는 같은 뜻을 여러 방법으로 적을 수 있다는 문제가 있습니다. 사람에게는 괜찮지만 컴퓨터로 자동 처리하려면 심각한 중복입니다. 그래서 표준형이 필요하고, 그중 하나가 <span class="term">clausal form</span>입니다. 모든 proposition은 clausal form으로 바꿀 수 있고, 바꾸는 알고리즘도 있습니다.</p>
+<pre>B1 ∪ B2 ∪ … ∪ Bn  ⊂  A1 ∩ A2 ∩ … ∩ Am</pre>
+<p>뜻은 "A들이 모두 참이면 B 중 적어도 하나는 참"입니다. existential quantifier가 필요 없고, universal quantifier는 variable을 쓰는 것으로 암묵적으로 나타내며, 연산자는 왼쪽의 disjunction과 오른쪽의 conjunction뿐입니다. 오른쪽을 <span class="term">antecedent</span>, 왼쪽을 <span class="term">consequent</span>라고 합니다.</p>
+<pre>likes(bob, trout) ⊂ likes(bob, fish) ∩ fish(trout)
+father(louis, al) ∪ father(louis, violet) ⊂
+        father(al, bob) ∩ mother(violet, bob) ∩ grandfather(louis, bob)</pre>
+<p>첫째는 "bob이 fish를 좋아하고 trout가 fish이면 bob은 trout를 좋아한다", 둘째는 "al이 bob의 아버지이고 violet이 bob의 어머니이고 louis가 bob의 할아버지이면, louis는 al의 아버지이거나 violet의 아버지이다"입니다.</p>
+
+<div class="quiz" data-answer="2">
+  <p class="quiz-q">clausal form <code>B1 ∪ B2 ⊂ A1 ∩ A2 ∩ A3</code>의 뜻은?</p>
+  <ol>
+    <li>B1과 B2가 모두 참이면 A1, A2, A3 중 하나는 참이다.</li>
+    <li>A1, A2, A3 중 하나라도 참이면 B1과 B2가 모두 참이다.</li>
+    <li>A1, A2, A3가 모두 참이면 B1과 B2 중 적어도 하나는 참이다.</li>
+    <li>B1이 참이면 A1이 참이고, B2가 참이면 A2가 참이다.</li>
+  </ol>
+  <p class="quiz-explain">⊂는 "오른쪽이면 왼쪽"입니다. 오른쪽(antecedent)은 conjunction이므로 A가 모두 참이어야 하고, 왼쪽(consequent)은 disjunction이므로 B 중 하나 이상이 참이라는 결론이 나옵니다.</p>
+</div>
+</section>
+
+<section id="resolution">
+<h2>3. Predicate calculus와 정리 증명</h2>
+<p>proposition의 모음에서 흥미롭거나 쓸모 있는 사실을 추론하는 것은 수학자가 공리에서 정리를 찾는 일과 같습니다. 1950~60년대에는 정리 증명을 자동화하려는 관심이 컸고, 가장 큰 돌파구가 Alan Robinson(1965)의 <span class="term">resolution</span> 원리였습니다. resolution은 clausal form의 proposition에서 새 proposition을 계산해 내는 추론 규칙입니다.</p>
+<p>두 proposition <code>P1 ⊂ P2</code>와 <code>Q1 ⊂ Q2</code>가 있고 P1과 Q2가 같다고 합시다. 둘을 T라고 부르면 <code>T ⊂ P2</code>와 <code>Q1 ⊂ T</code>입니다. P2이면 T이고 T이면 Q1이니, P2이면 Q1입니다. <code>Q1 ⊂ P2</code>를 얻는 이 과정이 resolution입니다.</p>
+<pre>older(joanne, jake) ⊂ mother(joanne, jake)
+wiser(joanne, jake) ⊂ older(joanne, jake)
+───────────────────────────────────────────
+wiser(joanne, jake) ⊂ mother(joanne, jake)</pre>
+<p>방법은 기계적입니다. 두 왼쪽을 OR로 묶어 새 왼쪽을, 두 오른쪽을 AND로 묶어 새 오른쪽을 만든 다음, <b>양쪽에 모두 나타나는 항을 지웁니다</b>. 항이 여러 개여도 같습니다.</p>
+<pre>father(bob, jake) ∪ mother(bob, jake) ⊂ parent(bob, jake)
+grandfather(bob, fred) ⊂ father(bob, jake) ∩ father(jake, fred)
+───────────────────────────────────────────
+mother(bob, jake) ∪ grandfather(bob, fred) ⊂ parent(bob, jake) ∩ father(jake, fred)</pre>
+
+<h3>Unification과 instantiation</h3>
+<p>variable이 있으면 resolution이 더 복잡해집니다. 맞추기가 성공하도록 variable의 값을 찾아야 하기 때문입니다. 쓸모 있는 값을 찾는 이 과정을 <span class="term">unification</span>, variable에 값을 임시로 정해 주는 것을 <span class="term">instantiation</span>이라고 합니다. variable을 instantiate했다가 맞추기를 끝내지 못하면 되돌아가서(<b>backtrack</b>) 다른 값으로 instantiate해야 하는 일이 흔합니다.</p>
+
+<h3>모순 찾기로 증명하기</h3>
+<p>resolution의 중요한 성질은 <span class="term">refutation complete</span>, 곧 모순된 proposition 집합이 주어지면 모순임을 밝힐 수 있다는 것입니다. 그래서 정리를 증명할 때는 관련된 proposition들(<span class="term">hypotheses</span>)에 <b>정리의 부정</b>(<span class="term">goal</span>)을 더하고, resolution으로 모순을 찾습니다. 수학의 귀류법입니다. 이론적으로는 타당하지만, proposition이 많으면 모순을 찾는 데 엄청난 시간이 걸릴 수 있습니다.</p>
+
+<h3>Horn clause</h3>
+<p>resolution을 실용적으로 만드는 방법 하나는 proposition의 모양을 제한하는 것입니다. <span class="term">Horn clause</span>는 왼쪽에 atomic proposition이 <b>하나</b> 있거나 왼쪽이 <b>비어 있는</b> clause입니다. clausal form의 왼쪽을 head라고도 부릅니다.</p>
+<ul>
+  <li><b>headed Horn clause</b> — 관계를 나타냅니다. <code>likes(bob, trout) ⊂ likes(bob, fish) ∩ fish(trout)</code></li>
+  <li><b>headless Horn clause</b> — 주로 fact를 나타냅니다. <code>father(bob, jake)</code></li>
+</ul>
+<p>모든 proposition을 Horn clause로 적을 수 있는 것은 아니지만 대부분은 됩니다. Horn clause로 제한하면 resolution이 정리 증명에 실용적인 과정이 됩니다.</p>
+
+<div class="widget">
+  <div class="widget-title">Resolution 한 단계씩</div>
+  <div class="widget-body">
+    <p class="hint">clause는 Prolog 비슷하게 적습니다. <code>왼쪽 :- 오른쪽</code>, 왼쪽 항들은 <code>;</code>(∪), 오른쪽 항들은 <code>,</code>(∩)로 구분합니다. <code>:-</code>가 없으면 오른쪽이 빈 clause(fact), <code>:- goal</code>은 왼쪽이 빈 clause입니다. 대문자로 시작하는 이름은 variable입니다. "모순 찾기"는 goal의 부정을 더해 빈 clause를 얻는 예입니다.</p>
+    <div id="w-resolve"></div>
+  </div>
+</div>
+
+<div class="quiz" data-answer="1">
+  <p class="quiz-q"><code>p ∪ q ⊂ r</code>과 <code>s ⊂ q ∩ t</code>를 resolution하면?</p>
+  <ol>
+    <li><code>p ∪ q ∪ s ⊂ r ∩ q ∩ t</code></li>
+    <li><code>p ∪ s ⊂ r ∩ t</code></li>
+    <li><code>s ⊂ r</code></li>
+    <li>q가 한쪽 왼쪽에만 있으므로 resolution할 수 없다.</li>
+  </ol>
+  <p class="quiz-explain">왼쪽끼리 OR하면 p ∪ q ∪ s, 오른쪽끼리 AND하면 r ∩ q ∩ t입니다. q가 양쪽에 모두 있으므로 지우면 <code>p ∪ s ⊂ r ∩ t</code>가 남습니다. 1번은 지우기 전 단계입니다. 첫 clause는 왼쪽 항이 둘이라 Horn clause가 아니지만 resolution은 가능합니다.</p>
+</div>
+</section>
+
+<section id="overview">
+<h2>4. Logic programming 개관</h2>
+<p>logic programming 언어의 프로그램은 대입과 제어 흐름 문장이 아니라 선언, 곧 symbolic logic의 proposition으로 이루어집니다. 그래서 declarative language라고 부릅니다. 이 언어의 semantics를 <span class="term">declarative semantics</span>라고 하는데, 각 문장의 의미를 그 문장이 문제 풀이에 어떻게 쓰일지와 상관없이 정할 수 있다는 것이 핵심입니다.</p>
+<p>imperative 언어에서 대입문 하나의 의미를 알려면 local 선언, scope 규칙, 때로는 다른 파일의 타입 선언까지 봐야 하고, 식에 쓰인 변수의 값을 알려면 그 앞의 실행을 따라가야 합니다. 문장의 의미가 실행 문맥에 달려 있습니다. logic 언어의 proposition은 문장만 보면 의미가 정해지므로 declarative semantics가 훨씬 단순하고, 이것이 declarative 언어의 장점으로 꼽힙니다.</p>
+<p>imperative·functional 프로그래밍은 <b>procedural</b>합니다. 프로그래머가 무엇을 할지 알고, 그것을 정확히 어떻게 계산할지 컴퓨터에 지시합니다. logic 프로그래밍은 <b>nonprocedural</b>입니다. 결과의 모양을 기술하면 시스템이 계산 방법을 알아낸다고 가정합니다. 정보를 전달하는 수단은 predicate calculus이고, 추론 기법은 resolution입니다.</p>
+<p>정렬이 차이를 잘 보여 줍니다. Java에서는 정렬 알고리즘의 모든 세부를 적습니다. nonprocedural 언어에서는 정렬된 list의 성질만 적습니다. "주어진 list의 permutation이면서 이웃한 원소끼리 순서 관계를 만족한다."</p>
+<pre>sort(old_list, new_list) ⊂ permute(old_list, new_list) ∩ sorted(new_list)
+sorted(list) ⊂ ∀j such that 1 ≤ j &lt; n, list(j) ≤ list(j+1)</pre>
+<p>이것만 보면 nonprocedural 프로그래밍은 간결한 요구 명세를 적는 일처럼 들리고, 실제로도 그렇게 볼 수 있습니다. 하지만 resolution만 쓰는 logic 프로그램은 효율 문제가 심각합니다. list가 길면 permutation이 엄청나게 많고, 정렬된 것이 나올 때까지 하나씩 만들어 검사해야 합니다.</p>
+</section>
+
+<section id="origins">
+<h2>5. Prolog의 기원</h2>
+<p>Prolog의 기본 설계는 Aix-Marseille 대학의 Alain Colmerauer와 Phillippe Roussel이 Edinburgh 대학 Robert Kowalski의 도움을 받아 만들었습니다(<a href="ch02.html">2장</a>). Colmerauer와 Roussel은 자연어 처리에, Kowalski는 자동 정리 증명에 관심이 있었습니다. 두 대학은 1970년대 중반 이후 따로 연구를 이어 갔고, 그 결과 문법이 다른 두 방언이 생겼습니다.</p>
+<p>1981년 일본 정부가 Prolog를 바탕으로 지능형 기계를 만드는 Fifth Generation Computing Systems(FGCS) 프로젝트를 발표하자 미국과 유럽에서 AI와 logic programming에 대한 관심이 갑자기 커졌습니다. 그러나 10년 뒤 FGCS는 큰 성과 없이 조용히 중단되었고, Prolog에 대한 관심과 사용도 줄었습니다.</p>
+</section>
+
+<section id="prolog">
+<h2>6. Prolog의 기본 요소</h2>
+<p>Prolog에는 여러 방언이 있습니다. 이 장에서는 Edinburgh에서 만든, Edinburgh syntax라고 불리는 방언을 씁니다.</p>
+
+<h3>Term</h3>
+<p>Prolog의 문장과 데이터는 모두 <span class="term">term</span>으로 만듭니다. term은 constant, variable, structure 중 하나입니다.</p>
+<ul>
+  <li><b>constant</b> — atom이나 정수입니다. <span class="term">atom</span>은 Prolog의 symbol 값으로, 소문자로 시작하는 글자·숫자·밑줄의 문자열이거나 작은따옴표로 감싼 문자열입니다.</li>
+  <li><b>variable</b> — 대문자나 밑줄(<code>_</code>)로 시작합니다. 선언으로 타입에 bind되지 않습니다. 값(그리고 타입)을 bind하는 것을 instantiation이라고 하며 resolution 중에만 일어납니다. 값이 없는 variable은 <span class="term">uninstantiated</span>라고 합니다. instantiation은 goal 하나(한 proposition의 증명 또는 반증)를 만족시키는 동안만 유지됩니다. imperative 언어의 변수와는 먼 친척일 뿐입니다.</li>
+  <li><b>structure</b> — predicate calculus의 atomic proposition을 나타내며 <code>functor(parameter list)</code> 꼴입니다. functor는 atom이고, parameter는 atom, variable, structure입니다. fact를 적는 수단이자, 여러 atom을 엮은 객체이자, relation입니다. 질문의 문맥에서는 predicate가 됩니다.</li>
+</ul>
+
+<h3>Fact, rule, goal</h3>
+<p>Prolog의 두 가지 기본 문장은 headless Horn clause와 headed Horn clause에 대응합니다. 모든 문장은 마침표로 끝납니다. <span class="term">fact</span>는 structure 하나로 된 무조건적 단언입니다.</p>
+<pre>female(shelley).
+male(bill).
+female(mary).
+male(jake).
+father(bill, jake).
+father(bill, shelley).
+mother(mary, jake).
+mother(mary, shelley).</pre>
+<p><span class="term">rule</span>은 headed Horn clause입니다. 오른쪽이 antecedent(if 부분), 왼쪽이 consequent(then 부분)이고, consequent는 항 하나, antecedent는 항 하나나 conjunction입니다. conjunction의 항은 쉼표로 구분하므로 쉼표를 AND로 볼 수 있습니다.</p>
+<pre>consequence :- antecedent_expression.
+
+ancestor(mary, shelley) :- mother(mary, shelley).
+parent(X, Y) :- mother(X, Y).
+parent(X, Y) :- father(X, Y).
+grandparent(X, Z) :- parent(X, Y), parent(Y, Z).</pre>
+<p>"consequence는 antecedent가 참이거나, 어떤 variable instantiation으로 참이 될 수 있으면 결론지을 수 있다"고 읽습니다. clausal form처럼 variable에는 universal quantifier가 암묵적으로 붙습니다. 첫 parent rule은 "mother(X, Y)를 참으로 만드는 X와 Y가 있으면, 같은 X와 Y에 대해 parent(X, Y)가 참"이라는 뜻입니다. infix 연산자 <code>=</code>는 두 term이 같으면(같게 만들 수 있으면) 성공하고, <code>not</code>은 operand가 실패하면 성공합니다.</p>
+<p>증명하거나 반증하려는 proposition이 <span class="term">goal</span>(query)입니다. 모양은 headless Horn clause와 같습니다. <code>man(fred).</code>에는 yes나 no로 답합니다. yes는 database로 goal이 참임을 증명했다는 뜻이고, no는 거짓임을 밝혔거나 <b>단지 증명하지 못했다</b>는 뜻입니다. variable이 있는 goal <code>father(X, mike).</code>에는 goal을 참으로 만드는 X의 instantiation을 찾아서 보여 줍니다. goal과 fact가 모양이 같으므로 대화형 Prolog는 fact·rule 입력 모드와 goal 입력 모드를 따로 둡니다.</p>
+
+<h3>Prolog의 추론 과정</h3>
+<p>goal이 compound proposition이면 각 structure를 <span class="term">subgoal</span>이라고 합니다. goal Q를 증명하려면 Q가 database에 fact로 있거나, fact P1과 proposition들의 연쇄 <code>P2 :- P1</code>, <code>P3 :- P2</code>, …, <code>Q :- Pn</code>을 찾아야 합니다. 이 과정은 term끼리 맞추는 일이라 matching이라고도 하고, subgoal을 증명하는 것을 그 subgoal을 <b>satisfy</b>한다고도 합니다.</p>
+<pre>father(bob).
+man(X) :- father(X).
+?- man(bob).        ← X를 bob으로 임시 instantiate해서 두 문장을 연결해야 한다</pre>
+<p>goal을 database와 맞추는 방향은 두 가지입니다.</p>
+<div class="cols">
+  <div class="panel"><h5>bottom-up · forward chaining</h5><p class="small">database의 fact와 rule에서 출발해 goal에 이르는 match를 찾습니다. 위 예에서는 fact father(bob)을 rule 오른쪽 father(X)와 맞춰 X = bob으로 하고, 왼쪽 man(bob)을 goal과 맞춥니다. 답이 될 수 있는 후보가 많을 때 유리합니다.</p></div>
+  <div class="panel"><h5>top-down · backward chaining</h5><p class="small">goal에서 출발해 원래의 fact에 이르는 match를 찾습니다. goal man(bob)을 rule 왼쪽 man(X)와 맞춰 X = bob으로 하고, 마지막에 오른쪽 father(bob)을 fact와 맞춥니다. 후보가 적을 때 유리하며, <b>Prolog는 이 방식</b>을 씁니다.</p></div>
+</div>
+<p>goal에 structure가 여럿이면 <b>depth-first</b>로 할지 <b>breadth-first</b>로 할지도 정해야 합니다. depth-first는 첫 subgoal의 증명을 끝까지 찾은 뒤 다음 subgoal로 가고, breadth-first는 모든 subgoal을 병렬로 다룹니다. Prolog는 자원이 적게 드는 depth-first를 택했습니다.</p>
+<p>마지막 요소가 <span class="term">backtracking</span>입니다. subgoal 하나를 증명하지 못하면 그것을 버리고 <b>앞의 subgoal로 돌아가</b> 다른 해를 찾습니다. 새 해는 그 subgoal을 지난번에 찾다가 멈춘 곳부터 찾습니다. 해가 여럿이라는 것은 variable의 instantiation이 여럿이라는 뜻입니다. <code>male(X), parent(X, shelley).</code>라면 male인 첫 fact로 X를 정하고 parent(X, shelley)를 시도하고, 실패하면 male(X)로 돌아가 다른 X를 찾습니다. database의 male을 모두 찾아본 뒤에야 shelley의 부모를 찾을 수도 있고, goal이 거짓임을 보이려면 반드시 모두 찾아야 합니다. 두 subgoal의 순서를 바꾸면 shelley의 부모를 먼저 찾은 뒤에 male인지 확인하므로, 부모 수가 male 수보다 적다면 더 효율적입니다. <b>database 검색은 항상 위에서 아래로</b> 진행합니다.</p>
+
+<div class="widget">
+  <div class="widget-title">Unification 한 단계씩</div>
+  <div class="widget-body">
+    <p class="hint">두 term을 같게 만드는 instantiation을 찾습니다. 맨 앞 등식을 하나씩 처리하면서 지우기, 좌우 바꾸기, 인자별로 쪼개기, variable bind하기, 실패(서로 다른 functor·상수, 또는 occurs check) 중 하나를 합니다. 예제를 고르거나 직접 입력해 보세요. <code>[H|T]</code>는 head가 H, tail이 T인 list입니다.</p>
+    <div id="w-unify"></div>
+  </div>
+</div>
+
+<div class="quiz" data-answer="0">
+  <p class="quiz-q">database가 <code>father(bob).</code>과 <code>man(X) :- father(X).</code>일 때 Prolog가 goal <code>man(bob).</code>을 처리하는 첫 단계는?</p>
+  <ol>
+    <li>goal을 rule의 왼쪽 man(X)와 맞춰 X를 bob으로 instantiate한다.</li>
+    <li>fact father(bob)을 rule의 오른쪽 father(X)와 맞춰 X를 bob으로 instantiate한다.</li>
+    <li>database의 모든 proposition을 동시에 goal과 비교한다.</li>
+    <li>man(bob)이 fact로 없으므로 곧바로 no라고 답한다.</li>
+  </ol>
+  <p class="quiz-explain">Prolog는 goal에서 출발하는 backward chaining을 씁니다. goal을 rule의 head와 맞춘 뒤, rule의 body father(bob)을 새 subgoal로 삼아 fact와 맞춥니다. 2번은 forward chaining의 순서입니다.</p>
+</div>
+
+<h3>산술</h3>
+<p>Prolog는 정수 variable과 정수 산술을 지원합니다. 원래는 <code>+(7, X)</code>처럼 functor로 적었지만, 지금은 <code>is</code> 연산자를 씁니다. <code>A is B / 17 + C.</code>에서 B와 C가 instantiate되어 있고 A는 아니라면, A가 식의 값으로 instantiate되고 clause가 만족됩니다. 오른쪽에 값이 없는 variable이 있거나 A가 이미 instantiate되어 있으면 A의 instantiation은 일어나지 않습니다.</p>
+<p>is는 대입문처럼 보이지만 의미가 다릅니다. 초보자가 쓰기 쉬운 <code>Sum is Sum + Number.</code>는 쓸모가 없습니다. Sum이 uninstantiated이면 오른쪽을 계산할 수 없고, 이미 instantiate되어 있으면 왼쪽이 새 값으로 바뀌지 않습니다. 새 값이 필요하면 새 이름에 bind해야 합니다. Prolog에는 imperative 언어 같은 대입문이 없고, 대입문이 유용하려면 제어 흐름을 마음대로 다뤄야 하는데 Prolog에서는 그렇지 못하므로 필요하지도 않습니다.</p>
+<pre>speed(ford, 100).    speed(chevy, 105).   speed(dodge, 95).    speed(volvo, 80).
+time(ford, 20).      time(chevy, 21).     time(dodge, 24).     time(volvo, 24).
+distance(X, Y) :- speed(X, Speed),
+                  time(X, Time),
+                  Y is Speed * Time.
+
+?- distance(chevy, Chevy_Distance).     ← Chevy_Distance = 2205</pre>
+
+<h3>Trace 모델: call, exit, redo, fail</h3>
+<p>Prolog의 내장 structure <code>trace</code>는 goal을 만족시키는 동안 각 단계의 instantiation을 보여 줍니다. 이를 이해하려면 Prolog 실행을 네 가지 사건으로 보는 <span class="term">tracing model</span>이 필요합니다.</p>
+<div class="grid">
+  <div class="card"><h4>call</h4><p>goal을 만족시키려는 시도가 시작될 때.</p></div>
+  <div class="card"><h4>exit</h4><p>goal이 만족되었을 때.</p></div>
+  <div class="card"><h4>redo</h4><p>backtracking 때문에 goal을 다시 만족시키려 할 때.</p></div>
+  <div class="card"><h4>fail</h4><p>goal이 실패할 때.</p></div>
+</div>
+<p>call과 exit은 subprogram의 호출과 반환에 대응하지만 redo와 fail은 logic programming에만 있습니다. trace 한 줄의 첫 열 (n)은 지금 맞추고 있는 subgoal의 번호, 둘째 열은 호출 깊이, 셋째 열은 사건입니다. <code>_0</code>처럼 밑줄로 시작하는 이름은 instantiation을 담는 내부 variable입니다.</p>
+<pre>likes(jake, chocolate).
+likes(jake, apricots).
+likes(darcie, licorice).
+likes(darcie, apricots).
+
+?- likes(jake, X), likes(darcie, X).
+(1) 1 Call: likes(jake, _0)?
+(1) 1 Exit: likes(jake, chocolate)
+(2) 1 Call: likes(darcie, chocolate)?
+(2) 1 Fail: likes(darcie, chocolate)
+(1) 1 Redo: likes(jake, _0)?
+(1) 1 Exit: likes(jake, apricots)
+(3) 1 Call: likes(darcie, apricots)?
+(3) 1 Exit: likes(darcie, apricots)
+X = apricots</pre>
+<p>각 goal을 네 개의 port(call, exit, redo, fail)를 가진 상자로 그릴 수 있습니다. control은 call port로 앞에서 들어오거나 redo port로 뒤에서 다시 들어오고, 성공하면 exit port로, 실패하면 fail port로 나갑니다. 위 예에서는 control이 두 subgoal을 각각 두 번 지나갑니다. 두 번째 subgoal이 처음에 실패하면서 redo로 첫 subgoal에 돌아가기 때문입니다.</p>
+
+<div class="widget">
+  <div class="widget-title">작은 Prolog 엔진: trace와 탐색 tree</div>
+  <div class="widget-body">
+    <p class="hint">예제를 고르고 아래 질의 버튼을 누르거나 직접 질의를 입력하세요. 해를 찾으면 멈추고, "다음 해 ( ; )"를 누르면 backtracking으로 다음 해를 찾습니다. "다음"으로 사건을 하나씩 넘기면 위에는 질의의 subgoal마다 4-port 상자가, 왼쪽에는 책과 같은 형식의 trace가, 오른쪽에는 지금까지 시도한 goal의 tree가 보입니다. database는 위에서 아래로, subgoal은 왼쪽에서 오른쪽으로 찾는 depth-first 탐색입니다. 지원: fact, rule, list, <code>is</code>와 산술 비교, <code>=</code>, <code>\=</code>, <code>!</code>, <code>not</code>/<code>\+</code>, <code>;</code>.</p>
+    <div id="w-prolog"></div>
+  </div>
+</div>
+
+<div class="quiz" data-answer="3">
+  <p class="quiz-q">위 likes database에서 X = apricots를 얻은 뒤 사용자가 다른 해를 요구하면(;) trace에 다음으로 나오는 사건은?</p>
+  <ol>
+    <li><code>(1) 1 Redo: likes(jake, _0)?</code></li>
+    <li><code>(4) 1 Call: likes(darcie, _0)?</code></li>
+    <li><code>(1) 1 Fail: likes(jake, _0)</code></li>
+    <li><code>(3) 1 Redo: likes(darcie, apricots)?</code></li>
+  </ol>
+  <p class="quiz-explain">backtracking은 가장 최근에 만족된 subgoal부터 다시 시도합니다. 그래서 두 번째 subgoal (3)에 redo가 먼저 오고, 다른 likes(darcie, apricots)가 없으므로 (3)이 fail한 뒤에 (1)의 redo가 옵니다. 위 엔진의 likes 예제에서 "다음 해"를 눌러 확인해 보세요.</p>
+</div>
+
+<h3>List 구조</h3>
+<p>atomic proposition(structure)은 사실 record의 한 형태입니다. Prolog의 또 다른 기본 자료구조는 list입니다. ML·Haskell과 같은 문법으로 <code>[apple, prune, grape, kumquat]</code>처럼 적고, 빈 list는 <code>[]</code>입니다. list를 만들고 나누는 함수 대신 특별한 표기를 씁니다. <code>[X | Y]</code>는 head가 X이고 tail이 Y인 list로, LISP의 CAR와 CDR에 해당합니다.</p>
+<pre>new_list([apple, prune, grape, kumquat]).
+new_list([apricot, peach, pear]).
+?- new_list([New_List_Head | New_List_Tail]).
+   ← New_List_Head = apple, New_List_Tail = [prune, grape, kumquat]
+   ← backtracking하면 apricot과 [peach, pear]</pre>
+<p><code>new_list([…])</code>는 list를 new_list라는 variable에 bind하는 것이 아니라, male(jake)처럼 그 list가 relation new_list의 원소라고 말하는 것입니다. <code>|</code> 표기는 나누기와 만들기 양쪽에 쓰입니다. Element_1이 pickle이고 List_2가 [peanut, prune, popcorn]이면 <code>[Element_1 | List_2]</code>는 [pickle, peanut, prune, popcorn]입니다. <code>[apricot, peach, pear | []]</code>, <code>[apricot, peach | [pear]]</code>, <code>[apricot | [peach, pear]]</code>는 모두 같습니다.</p>
+<pre>append([], List, List).
+append([Head | List_1], List_2, [Head | List_3]) :-
+    append(List_1, List_2, List_3).</pre>
+<p>첫 문장은 빈 list를 어떤 list에 붙이면 그 list가 된다는 것으로, ML append의 재귀 종료 단계에 해당합니다. depth-first로 위에서부터 맞추므로 종료 문장을 재귀 문장보다 앞에 둡니다. 두 번째 문장은 "[Head | List_1]을 List_2에 붙이면 [Head | List_3]이 되는데, 단 List_3이 List_1을 List_2에 붙인 것일 때"라고 읽습니다. Head가 instantiate되면 goal 안의 모든 Head가 동시에 그 값이 됩니다. LISP으로는 <code>(CONS (CAR FIRST) (APPEND (CDR FIRST) SECOND))</code>입니다. 새 list를 어떻게 만드는지가 아니라 새 list의 <b>성질</b>만 적었다는 점이 functional 언어와 다릅니다.</p>
+<p>Prolog의 append는 list를 돌려주지 않는 <b>predicate</b>입니다. 결과는 세 번째 parameter의 값입니다. 그래서 더 유연합니다. <code>append(X, Y, [a, b, c]).</code>로 물으면 이어 붙여서 [a, b, c]가 되는 두 list를 모두 찾아 줍니다. append로 reverse도 만들 수 있습니다.</p>
+<pre>reverse([], []).
+reverse([Head | Tail], List) :-
+    reverse(Tail, Result), append(Result, [Head], List).
+
+member(Element, [Element | _]).
+member(Element, [_ | List]) :- member(Element, List).</pre>
+<p>밑줄은 <b>anonymous variable</b>입니다. unification으로 무엇이 들어오든 상관없다는 뜻입니다. member의 첫 문장은 Element가 list의 head이면 성공하고, 두 번째 문장은 Element가 tail에 있으면 성공합니다. 엔진의 "append · reverse"와 "member" 예제에서 책의 trace와 같은 결과를 확인할 수 있습니다.</p>
+
+<div class="quiz" data-answer="2">
+  <p class="quiz-q"><code>append(X, [c], [a, b, c]).</code>의 답은?</p>
+  <ol>
+    <li>오류. append의 첫 parameter는 instantiate되어 있어야 한다.</li>
+    <li><code>X = [a, b, c]</code></li>
+    <li><code>X = [a, b]</code></li>
+    <li><code>X = [c]</code></li>
+  </ol>
+  <p class="quiz-explain">append는 세 parameter 사이의 관계를 말할 뿐이므로 어느 자리를 비워 두고 물어도 됩니다. [a, b]에 [c]를 붙여야 [a, b, c]가 되므로 X = [a, b]입니다. LISP이나 ML의 append로는 이런 질문을 할 수 없습니다.</p>
+</div>
+</section>
+
+<section id="deficiencies">
+<h2>7. Prolog의 결점</h2>
+<p>Prolog는 유용한 도구이지만 순수하지도 완벽하지도 않은 logic 언어입니다.</p>
+
+<h3>Resolution 순서 제어</h3>
+<p>순수한 logic programming 환경이라면 resolution 중의 matching 순서는 nondeterministic이고, 모든 matching을 동시에 시도할 수도 있습니다. 하지만 Prolog는 항상 database의 처음부터, goal의 왼쪽 끝부터 맞추므로, 사용자가 문장 순서로 효율에 큰 영향을 줄 수 있습니다. 성공할 가능성이 높은 rule을 앞에 두면 빨라집니다.</p>
+<p>또 다른 양보는 backtracking을 명시적으로 제어하는 <span class="term">cut</span>(<code>!</code>)입니다. cut은 연산자가 아니라 goal입니다. 항상 곧바로 성공하지만 backtracking으로 다시 만족시킬 수 없습니다. 그 부작용으로 compound goal에서 cut <b>왼쪽</b>의 subgoal도 backtracking으로 다시 만족시킬 수 없게 됩니다.</p>
+<pre>a, b, !, c, d.      ← a와 b가 성공한 뒤 c가 실패하면 goal 전체가 실패한다</pre>
+<p>member의 list가 집합이라면 원소는 한 번만 나올 수 있습니다. 그런데 <code>dem_candidate(X) :- member(X, democrats), tests(X).</code>에서 tests가 실패하면 backtracking이 member를 다시 만족시키려고 나머지 democrats를 뒤집니다. 중복이 없으니 소용없는 일입니다. 첫 문장을 <code>member(Element, [Element | _]) :- !.</code>로 바꾸면 member를 다시 시도하지 않고 subgoal 전체가 곧바로 실패합니다.</p>
+<p>cut은 <b>generate and test</b> 전략에서 특히 유용합니다. goal의 앞쪽 subgoal이 후보를 만들고(generator) 뒤쪽 subgoal이 검사하며(test), 실패하면 generator로 backtrack해 새 후보를 만듭니다.</p>
+<pre>divide(N1, N2, Result) :- is_integer(Result),
+        Product1 is Result * N2,
+        Product2 is (Result + 1) * N2,
+        Product1 =&lt; N1, Product2 &gt; N1, !.</pre>
+<p>곱셈만으로 정수 나눗셈을 하는 예입니다. is_integer는 parameter를 0, 1, 2, …로 차례로 instantiate하는 generator이고, 나머지 subgoal은 그 값이 몫인지 검사합니다. 해는 하나뿐이므로 마지막의 cut이 해를 찾은 뒤 다른 해를 찾는 헛수고를 막습니다.</p>
+<p>cut은 imperative 언어의 goto에 비유되곤 합니다. 가끔 필요하지만 남용하기 쉽고, logic 프로그램에 imperative 스타일의 제어 흐름을 넣는 데 쓰이기도 합니다. 제어 흐름을 건드릴 수 있다는 것은 결점입니다. "해를 어떻게 찾는지가 아니라 해가 어떤 모양인지만 적는다"는 logic programming의 중요한 장점을 직접 해치기 때문입니다. logic programming에는 제어 흐름 지시가 필요 없어야 하지만, Prolog 프로그램은 주로 효율 때문에 그것을 자주 씁니다.</p>
+
+<h3>Closed-world assumption</h3>
+<p>Prolog에게 참은 database로 증명할 수 있는 것뿐입니다. database 바깥의 세상에 대해서는 아무것도 모릅니다. 질의를 증명할 정보가 없으면 거짓이라고 가정합니다. Prolog는 goal이 참임은 증명할 수 있지만 거짓임은 증명할 수 없고, 참으로 증명하지 못했으니 거짓이라고 가정할 뿐입니다. 말하자면 true/false 시스템이 아니라 <b>true/fail</b> 시스템입니다. 이를 <span class="term">closed-world assumption</span>이라고 합니다. 유죄가 증명되기 전까지 무죄로 보는 재판 제도와 같은 방식입니다.</p>
+
+<h3>Negation 문제</h3>
+<pre>parent(bill, jake).
+parent(bill, shelley).
+sibling(X, Y) :- parent(M, X), parent(M, Y).
+?- sibling(X, Y).      ← X = jake, Y = jake</pre>
+<p>jake가 자기 자신의 sibling이 됩니다. 첫 subgoal이 M = bill, X = jake로 만족된 뒤, 두 번째 subgoal은 database 처음부터 다시 맞추기 시작해 M = bill, Y = jake를 찾기 때문입니다. 두 subgoal이 독립적으로 만족됩니다. "같은 부모를 가지면서 같은 사람이 아니다"를 정확히 적으려면 모든 atom 쌍에 대해 서로 다르다는 fact를 넣어야 하는데, 부정적인 정보는 긍정적인 정보보다 훨씬 많습니다(사람은 생일보다 생일이 아닌 날이 364일 더 많습니다). 간단한 해결은 goal에 조건을 붙이는 것입니다.</p>
+<pre>sibling(X, Y) :- parent(M, X), parent(M, Y), not(X = Y).</pre>
+<p>하지만 Prolog의 <code>not</code>은 "resolution으로 X = Y를 만족시킬 수 없다"는 뜻이지 "X와 Y가 다르다"는 뜻이 아닙니다. 논리의 NOT과 같지 않습니다(<span class="term">negation as failure</span>). 논리의 NOT이라면 <code>not(not(some_goal))</code>은 <code>some_goal</code>과 같아야 하지만, 그렇지 않은 경우가 있습니다.</p>
+<pre>member(Element, [Element | _]) :- !.
+member(Element, [_ | List]) :- member(Element, List).
+?- member(X, [mary, fred, barb]).              ← X = mary
+?- not(not(member(X, [mary, fred, barb]))).    ← 성공하지만 X는 uninstantiated</pre>
+<p>안쪽 goal이 X를 mary로 instantiate하며 성공하면 <code>not(member(…))</code>은 실패합니다. Prolog는 실패한 goal의 모든 variable을 uninstantiate하므로 X의 값이 사라집니다. 그다음 바깥 not은 인자가 실패했으니 성공하고, X를 출력하면 밑줄과 숫자로 된 이름이 나옵니다.</p>
+<p>근본 원인은 Horn clause의 모양입니다. <code>A :- B1 ∩ B2 ∩ … ∩ Bn</code>에서 B가 모두 참이면 A가 참이라고 결론지을 수 있지만, B들이 어떻든 A가 거짓이라고 결론지을 수는 없습니다. 긍정 논리에서는 긍정적인 결론만 나옵니다. Horn clause를 쓰는 한 부정적인 결론은 불가능합니다.</p>
+
+<h3>본질적인 한계</h3>
+<p>logic programming의 목표는 무엇을 할지만 적고 어떻게 할지는 적지 않는 것입니다. 앞의 정렬 명세를 Prolog로 옮기는 것은 쉽습니다.</p>
+<pre>sorted([]).
+sorted([X]).
+sorted([X, Y | List]) :- X =&lt; Y, sorted([Y | List]).</pre>
+<p>문제는 이 정렬 과정이 정렬하는 법을 전혀 모른다는 것입니다. 정렬된 것이 우연히 나올 때까지 permutation을 하나씩 늘어놓을 뿐입니다. 정렬된 list의 기술을 효율적인 정렬 알고리즘으로 바꾸는 방법은 아직 아무도 찾지 못했습니다. 그래서 Prolog로 정렬하려면 imperative·functional 언어처럼 정렬하는 방법을 자세히 적어야 합니다. 그렇다고 logic programming을 버릴 이유는 없습니다. 이미 많은 응용을 다룰 수 있고, 개념 자체가 흥미로우며, 새 추론 기법이 나와 더 큰 문제를 다룰 가능성도 있습니다.</p>
+
+<div class="widget">
+  <div class="widget-title">같은 질문, 다른 결과: 순서 · cut · negation · closed world</div>
+  <div class="widget-body">
+    <p class="hint">탭마다 두 프로그램(또는 두 질의)을 같은 엔진으로 실행해 나란히 보여 줍니다. 답과 Call 횟수를 비교하고, 필요하면 trace를 펼쳐 보세요.</p>
+    <div id="w-pitfalls"></div>
+  </div>
+</div>
+
+<div class="quiz" data-answer="1">
+  <p class="quiz-q">database에 <code>man(jake).</code>과 <code>man(bill).</code>만 있을 때 <code>not(man(fred)).</code>에 Prolog는 어떻게 답할까요?</p>
+  <ol>
+    <li>no. fred가 남자가 아니라는 정보가 없기 때문이다.</li>
+    <li>yes. man(fred)를 증명할 수 없으므로 not이 성공한다.</li>
+    <li>오류. fred라는 atom이 database에 없다.</li>
+    <li>답을 정할 수 없으므로 무한히 탐색한다.</li>
+  </ol>
+  <p class="quiz-explain">closed-world assumption 때문에 Prolog는 증명하지 못한 man(fred)를 거짓으로 취급하고, not은 operand가 실패하면 성공합니다. "fred는 남자가 아니다"를 증명한 것이 아니라, database가 fred를 모를 뿐입니다.</p>
+</div>
+
+<div class="quiz" data-answer="2">
+  <p class="quiz-q">goal <code>a, b, !, c, d.</code>에서 a와 b가 성공하고 cut을 지난 뒤 c가 실패하면?</p>
+  <ol>
+    <li>b로 backtrack해서 다른 해를 찾는다.</li>
+    <li>a로 backtrack해서 처음부터 다시 시도한다.</li>
+    <li>a와 b를 다시 만족시킬 수 없으므로 goal 전체가 실패한다.</li>
+    <li>cut을 무시하고 d를 시도한다.</li>
+  </ol>
+  <p class="quiz-explain">cut은 한 번 지나가면 backtracking으로 다시 만족시킬 수 없고, 그 왼쪽의 subgoal도 다시 만족시킬 수 없게 만듭니다. c가 실패하면 되돌아갈 곳이 없어 goal 전체가 실패합니다. c가 실패할 때 a나 b를 다시 시도하는 것이 헛수고라는 것을 알 때 씁니다.</p>
+</div>
+</section>
+
+<section id="applications">
+<h2>8. Logic programming의 응용</h2>
+<div class="grid">
+  <div class="card"><h4>관계형 DBMS</h4><p>SQL도 답을 얻는 방법이 아니라 답의 성질만 기술한다는 점에서 nonprocedural입니다. 표는 Prolog structure로, 표 사이의 관계는 rule로 적을 수 있고, 검색은 resolution에 이미 들어 있으며, goal이 곧 질의입니다. 데이터 정의·조작·질의와 일반 처리를 언어 하나로 할 수 있고, 저장된 fact 외에 rule로 추론하는 능력이 기본으로 있습니다. 단점은 일반 표 조회보다 느리다는 것입니다.</p></div>
+  <div class="card"><h4>Expert system</h4><p>특정 분야 전문가를 흉내 내는 시스템으로, fact database, 추론 과정, 분야의 heuristic, 사람 친화적인 interface로 이루어집니다. Prolog는 resolution으로 질의를 처리하고, fact와 rule을 더해 학습하고, trace로 추론 과정을 설명할 수 있습니다. 필요한 정보를 사용자에게 자동으로 묻는 능력은 없습니다. APES가 잘 알려진 예로, 정부 사회 복지 제도와 영국 국적법(British Nationality Act)의 expert system을 만드는 데 쓰였습니다.</p></div>
+  <div class="card"><h4>자연어 처리</h4><p>지능형 database 같은 시스템의 자연어 interface를 logic programming으로 만들 수 있습니다. 언어의 문법을 기술할 때 logic programming의 형식은 context-free grammar와 동등하고, 증명 절차는 특정 parsing 전략과 동등합니다. backward-chaining resolution으로 context-free grammar의 문장을 직접 parse할 수 있고, 자연어 문장의 집합을 clausal form으로 표현할 수도 있습니다.</p></div>
+</div>
+</section>
+
+<section id="summary">
+<h2>핵심 정리</h2>
+<ul class="summary">
+  <li><b>Logic programming</b> — fact와 rule의 database를 참이라고 가정하고, 자동 추론으로 새 proposition의 참을 확인합니다. 결과의 성질만 적는 nonprocedural·declarative 방식이며, 자동 정리 증명에서 나왔습니다.</li>
+  <li><b>Predicate calculus</b> — constant와 variable로 된 term, functor와 parameter로 된 compound term(atomic proposition), 논리 연결자, ∀·∃ quantifier로 proposition을 적습니다.</li>
+  <li><b>Clausal form과 Horn clause</b> — <code>B1 ∪ … ∪ Bn ⊂ A1 ∩ … ∩ Am</code>. 왼쪽 항이 하나(rule)이거나 없는(fact) Horn clause로 제한하면 resolution이 실용적이 됩니다.</li>
+  <li><b>Resolution</b> — 두 clause의 왼쪽을 OR로, 오른쪽을 AND로 묶고 양쪽에 있는 항을 지웁니다. variable이 있으면 unification으로 instantiation을 찾습니다. refutation complete이므로 goal의 부정을 더해 모순(빈 clause)을 찾는 방식으로 증명합니다.</li>
+  <li><b>Prolog 문장</b> — term은 atom·정수·variable·structure입니다. fact는 <code>f(…).</code>, rule은 <code>head :- body.</code>, goal은 질의입니다. variable instantiation은 goal 하나를 만족시키는 동안만 유지됩니다.</li>
+  <li><b>추론 방식</b> — backward chaining, depth-first, database는 위에서 아래로, subgoal은 왼쪽에서 오른쪽으로. 실패하면 직전 subgoal로 backtrack해서 멈춘 곳 다음부터 다시 찾습니다.</li>
+  <li><b>Trace 모델</b> — call, exit, redo, fail의 네 port를 가진 상자로 goal을 봅니다. <code>is</code>는 오른쪽 식을 계산해 왼쪽 variable을 instantiate할 뿐 대입이 아닙니다.</li>
+  <li><b>List</b> — <code>[X | Y]</code>로 나누고 만듭니다. append, reverse, member는 관계를 적은 predicate라서 어느 parameter를 비워 두고 물어도 됩니다.</li>
+  <li><b>결점</b> — 효율을 위해 문장 순서와 cut(<code>!</code>)으로 제어 흐름을 적어야 하고, closed-world assumption과 negation as failure 때문에 not이 논리의 NOT과 다르며, 명세만으로는 효율적인 알고리즘(예: 정렬)을 얻지 못합니다.</li>
+  <li><b>응용</b> — 관계형 DBMS, expert system, 자연어 처리.</li>
+</ul>
+</section>
+
+</main>
+<script src="assets/ch16.js"></script>
+</body>
+</html>

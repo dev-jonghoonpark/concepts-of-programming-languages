@@ -1,0 +1,4 @@
+*.pdf
+.claude/
+.DS_Store
+.playwright-mcp/

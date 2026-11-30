@@ -1,0 +1,634 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>15장 · Functional Programming 언어 — PL Lab</title>
+<link rel="stylesheet" href="assets/style.css">
+<script src="assets/app.js"></script>
+<style>
+  /* 15장 전용 */
+  .lam-line { font-size: 16px; white-space: pre-wrap; word-break: break-word; }
+  .lam-line .chip { font-size: 15px; padding: 0 6px; }
+  .cons-scroll { overflow-x: auto; padding: 6px 0; }
+  .widget .cons-scroll svg, .widget .depth-svg { max-width: none; margin: 0; }
+  svg .dotfill { fill: var(--ink-2); }
+  .repl-out { max-height: 260px; overflow: auto; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); padding: 8px 10px; margin-top: 10px; font-family: var(--mono); font-size: 13.5px; }
+  .repl-out:empty { display: none; }
+  .repl-row { padding: 3px 0; border-bottom: 1px dashed var(--line); word-break: break-word; }
+  .repl-row:last-child { border-bottom: 0; }
+  .repl-in { background: none; padding: 0; color: var(--ink-2); }
+  .repl-val { color: var(--green); font-weight: 700; }
+  .small-btn { padding: 1px 8px; font-size: 12px; }
+  .mono { font-family: var(--mono); }
+  .trace-box { max-height: 300px; overflow: auto; font-family: var(--mono); font-size: 13px; line-height: 1.55; white-space: pre; }
+  .trace-box .tr-call b { color: var(--blue); }
+  .trace-box .tr-tail b { color: var(--purple); }
+  .trace-box .tr-ret b { color: var(--green); }
+  .stack { display: flex; flex-direction: column; gap: 4px; }
+  .frame { font-family: var(--mono); font-size: 13px; padding: 4px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); word-break: break-all; }
+  .frame.top { border-color: var(--accent); background: var(--accent-soft); }
+  .frame.reused::after { content: "  재사용"; color: var(--purple); font-size: 11px; }
+  .pm-src { font-size: 13.5px; }
+  .pm-src .pm-ok { background: var(--green-soft); outline: 1px solid var(--green); border-radius: 3px; }
+  .pm-src .pm-bad { background: var(--red-soft); outline: 1px solid var(--red); border-radius: 3px; }
+  .ti-steps li { color: var(--ink-2); }
+  .ti-steps li.cur { color: var(--ink); font-weight: 700; }
+  .ti-result { border-color: var(--green); background: var(--green-soft); font-weight: 700; }
+  .lazy-row { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 8px; }
+  .chip.lazy-thunk { border-style: dashed; background: transparent; color: var(--ink-3); }
+  .lc-table { max-height: 320px; overflow: auto; }
+  .lc-table td { text-align: left; }
+  .lc-result { word-break: break-all; }
+  .widget .seg { flex-wrap: wrap; max-width: 100%; }
+  .widget select { max-width: min(100%, 250px); }
+  .widget input[type="text"] { max-width: 100%; }
+</style>
+</head>
+<body data-chapter="15">
+<main>
+
+<header class="chapter-head">
+  <p class="eyebrow">Chapter 15 · Functional Programming Languages</p>
+  <h1>Functional Programming 언어</h1>
+  <p class="lead">지금까지 다룬 언어는 대부분 변수에 값을 저장하고 바꾸는 imperative 언어였습니다. 이 장에서는 수학의 함수를 본뜬 다른 방식을 살펴봅니다. 변수와 대입 없이 함수 적용, 조건식, 재귀만으로 계산을 표현하는 방식이고, Lisp과 Scheme을 중심으로 ML, Haskell, F#까지 이어 봅니다.</p>
+  <div class="objectives">
+    <h4>이 장을 마치면</h4>
+    <ul>
+      <li>수학적 함수, lambda expression, functional form(합성, apply-to-all)의 뜻을 설명할 수 있습니다.</li>
+      <li>referential transparency가 무엇이고 왜 pure functional 언어의 semantics를 단순하게 만드는지 말할 수 있습니다.</li>
+      <li>Lisp의 list가 메모리에서 cons cell로 어떻게 표현되는지 그릴 수 있고, CAR·CDR·CONS의 결과를 예측할 수 있습니다.</li>
+      <li>Scheme으로 COND와 재귀를 쓰는 간단한 list 처리 함수를 읽고 쓸 수 있으며, tail recursion이 왜 효율적인지 설명할 수 있습니다.</li>
+      <li>ML의 type inference와 pattern matching, Haskell의 lazy evaluation과 list comprehension이 어떻게 동작하는지 따라갈 수 있습니다.</li>
+    </ul>
+  </div>
+</header>
+
+<section id="intro">
+<h2>1. 왜 functional programming인가</h2>
+<p>imperative 언어들은 서로 많이 닮았습니다. 모두 von Neumann architecture를 효율적으로 쓰도록 설계되었기 때문입니다(<a href="ch01.html">1장</a>). 메모리 칸을 변수로 이름 붙이고, 대입문으로 그 값을 바꾸고, 반복문으로 같은 일을 되풀이합니다. 이 방식은 기계에는 잘 맞지만, 프로그램의 <span class="term">state</span>(모든 변수의 현재 값)가 실행 내내 바뀌기 때문에 큰 프로그램을 이해하기 어렵게 만듭니다. 읽는 사람은 각 변수가 언제 어떻게 바뀌는지 머릿속에서 따라가야 합니다.</p>
+<p><span class="term">functional programming</span> paradigm은 다른 바탕에서 출발합니다. 계산을 수학적 함수의 적용으로 봅니다. pure functional 언어에는 변수도 state도 없으므로 위의 문제가 처음부터 생기지 않습니다.</p>
+<p>Fortran을 만든 John Backus는 1977년 Turing Award 강연에서, pure functional 프로그램은 식의 의미가 문맥에 좌우되지 않아서 더 읽기 쉽고 믿을 만하며 올바를 가능성이 높다고 주장했습니다. 그가 제안한 언어 FP는 널리 쓰이지 못했지만, 이 주장은 functional 언어 연구를 크게 자극했습니다. 최근에는 ML, Haskell, OCaml, F# 같은 typed functional 언어가 성숙하면서 실제 사용도 늘고 있습니다.</p>
+<div class="grid">
+  <div class="card"><h4>Lisp</h4><p>처음부터 pure functional로 시작했지만 효율을 위해 imperative 기능이 곧 더해졌습니다. 가장 오래되었고 가장 널리 쓰인 functional 언어입니다.</p></div>
+  <div class="card"><h4>Scheme</h4><p>static scope만 쓰는 작은 Lisp 방언입니다. functional programming 교육에 많이 쓰이고, 이 장의 중심 언어입니다.</p></div>
+  <div class="card"><h4>ML · Haskell · F#</h4><p>강한 type 체계와 type inference를 갖춘 typed functional 언어입니다. imperative 언어에 더 가까운 문법을 씁니다.</p></div>
+</div>
+</section>
+
+<section id="math-functions">
+<h2>2. 수학적 함수</h2>
+<p><span class="term">수학적 함수</span>는 한 집합(<span class="term">domain</span>)의 원소를 다른 집합(<span class="term">range</span>)의 원소에 대응시키는 mapping입니다. 정의는 domain과 range, 그리고 mapping을 정합니다. mapping은 보통 식으로 적고, 표로 적기도 합니다. parameter가 여러 개이면 domain은 여러 집합의 cross product입니다.</p>
+<p>수학적 함수에는 imperative 프로그램과 다른 특징이 몇 가지 있습니다.</p>
+<ul>
+  <li>평가 순서를 정하는 수단이 <b>재귀와 조건식</b>입니다. 문장을 차례로 실행하는 sequencing이나 반복이 없습니다.</li>
+  <li>side effect가 없고 바깥 값에 의존하지 않으므로, 같은 원소는 <b>언제나 같은 결과</b>로 대응됩니다. 반면 imperative 언어의 subprogram은 nonlocal 변수나 global 변수에 따라 결과가 달라질 수 있어서, 어떤 값을 만들지 정적으로 알기 어렵습니다.</li>
+  <li>메모리 칸을 나타내는 변수라는 개념이 없고, 따라서 함수의 state라는 개념도 없습니다.</li>
+</ul>
+
+<h3>단순한 함수와 lambda expression</h3>
+<p>함수 정의는 보통 이름, 괄호 안의 parameter, mapping 식의 순서로 적습니다.</p>
+<pre>cube(x) ≡ x * x * x       (x는 실수)</pre>
+<p>함수를 <span class="term">적용(apply)</span>하면 parameter가 domain의 특정 원소에 bind되고, 그 값을 mapping 식에 대입해서 결과를 얻습니다. <code>cube(2.0) = 2.0 * 2.0 * 2.0 = 8</code>을 평가하는 동안 x는 2.0으로 고정됩니다. 평가 중에 값이 바뀌지 않는다는 점에서 imperative 언어의 변수와 다릅니다. 평가가 진행되는 동안 mapping 안에는 bind되지 않은 parameter가 하나도 없습니다.</p>
+<p>Alonzo Church는 함수를 <b>정의하는 일</b>과 <b>이름 붙이는 일</b>을 분리했습니다. 그가 만든 <span class="term">lambda expression</span>은 parameter와 mapping만 적은, 이름 없는 함수 그 자체입니다.</p>
+<pre>λ(x) x * x * x              ← 이름 없는 함수
+(λ(x) x * x * x)(2)         ← 2에 적용. 결과는 8</pre>
+<p>Church는 lambda expression으로 함수 정의, 함수 적용, 재귀를 다루는 형식 체계를 만들었고, 이를 <span class="term">lambda calculus</span>라고 합니다. typed와 untyped가 있으며, untyped lambda calculus가 functional 언어들의 영감이 되었습니다. lambda expression도 parameter를 여러 개 가질 수 있습니다.</p>
+
+<h3>Functional form</h3>
+<p><span class="term">higher-order function</span> 또는 <span class="term">functional form</span>은 함수를 parameter로 받거나, 함수를 결과로 돌려주거나, 둘 다 하는 함수입니다. 대표적인 두 가지가 있습니다.</p>
+<ul>
+  <li><span class="term">function composition</span> — 함수 두 개를 받아 새 함수를 만듭니다. <code>h ≡ f ∘ g</code>이면 <code>h(x) ≡ f(g(x))</code>입니다. 두 번째 함수 g를 <b>먼저</b> 적용하고, 그 결과에 f를 적용합니다. f(x) ≡ x + 2, g(x) ≡ 3 * x라면 h(x) ≡ (3 * x) + 2입니다.</li>
+  <li><span class="term">apply-to-all</span> — 함수 하나를 받아서 list의 모든 원소에 적용하고 결과를 list로 모읍니다. α로 적습니다. h(x) ≡ x * x이면 α(h, (2, 3, 4))는 (4, 9, 16)입니다. 프로그래밍 언어에서는 흔히 <code>map</code>이라고 부릅니다.</li>
+</ul>
+
+<div class="widget">
+  <div class="widget-title">lambda 적용과 functional form</div>
+  <div class="widget-body">
+    <p class="hint">"λ 적용" 탭에서는 lambda expression을 인자에 적용하는 과정(bind → 대입 → 계산)을 한 단계씩 봅니다. parameter, 본문(사칙연산과 ^), 인자를 바꿔 보세요. "함수 합성" 탭에서는 f ∘ g와 g ∘ f를 비교하고, "apply-to-all" 탭에서는 α(h, list)를 계산합니다.</p>
+    <div id="w-lambda"></div>
+  </div>
+</div>
+
+<div class="quiz" data-answer="1">
+  <p class="quiz-q">f(x) ≡ x + 2, g(x) ≡ 3 * x일 때 (f ∘ g)(4)의 값은?</p>
+  <ol>
+    <li>18 — 4에 f를 먼저 적용해 6을 얻고, g로 3배 한다.</li>
+    <li>14 — 4에 g를 먼저 적용해 12를 얻고, f로 2를 더한다.</li>
+    <li>(6, 12) — 두 함수를 각각 적용한 결과의 쌍이다.</li>
+    <li>합성은 함수끼리만 정의되므로 숫자에 적용할 수 없다.</li>
+  </ol>
+  <p class="quiz-explain">h ≡ f ∘ g는 h(x) ≡ f(g(x))이므로 안쪽의 g가 먼저입니다. g(4) = 12, f(12) = 14입니다. 18은 g ∘ f의 값입니다. 합성의 결과 h는 함수이므로 숫자에 적용할 수 있습니다.</p>
+</div>
+</section>
+
+<section id="fundamentals">
+<h2>3. Functional 언어의 기본 원리</h2>
+<p>functional 언어의 설계 목표는 수학적 함수를 최대한 흉내 내는 것입니다. imperative 언어에서는 식을 계산한 결과를 메모리 칸에 저장합니다. 그것이 대입문의 목적이고, 그래서 프로그래머는 늘 메모리 칸, 곧 프로그램의 state에 신경을 써야 합니다. 이것은 비교적 저수준의 프로그래밍 방식입니다.</p>
+<p>예를 들어 <code>(x + y) / (a - b)</code>를 assembly로 계산하려면 <code>x + y</code>를 먼저 계산해서 어딘가에 저장해 두고 <code>a - b</code>를 계산해야 합니다. 고급 언어에서는 compiler가 이 중간 결과의 저장을 대신 처리하지만, 저장이 필요하다는 사실은 변하지 않습니다. 단지 프로그래머에게 감춰질 뿐입니다.</p>
+<p>pure functional 언어는 변수와 대입문을 쓰지 않습니다.</p>
+<ul>
+  <li>변수가 없으니 변수로 제어하는 <b>반복문도 없습니다</b>. 반복은 <b>재귀</b>로 표현합니다.</li>
+  <li>프로그램은 함수 정의와 함수 적용으로 이루어지고, 실행은 함수 적용을 평가하는 일입니다.</li>
+  <li>state가 없으므로 같은 parameter로 함수를 실행하면 항상 같은 결과가 나옵니다. 이 성질을 <span class="term">referential transparency</span>라고 합니다.</li>
+</ul>
+<p>referential transparency 덕분에 pure functional 언어의 semantics는 imperative 언어(그리고 imperative 기능을 가진 functional 언어)보다 훨씬 단순합니다. 함수 하나하나를 문맥과 상관없이 따로 시험할 수 있으므로 testing도 쉬워집니다.</p>
+<p>functional 언어는 primitive function 집합, 그것들로 복잡한 함수를 만드는 functional form 집합, 함수 적용 연산, 그리고 데이터를 나타내는 구조를 제공합니다. 잘 설계된 언어라면 primitive function은 많지 않아도 됩니다.</p>
+<div class="callout">
+  <span class="callout-title">현실의 functional 언어</span>
+  Haskell처럼 pure한 언어도 있지만, functional 언어라고 불리는 언어 대부분은 변경 가능한 변수나 대입처럼 동작하는 구성 요소 같은 imperative 기능을 일부 갖고 있습니다. 거꾸로 lazy evaluation, 이름 없는 subprogram처럼 functional 언어에서 나온 개념이 imperative 언어로 들어가기도 했습니다. 초기 functional 언어는 주로 interpreter로 구현했지만 지금은 compile하는 경우가 많습니다.
+</div>
+
+<div class="quiz" data-answer="2">
+  <p class="quiz-q">다음 중 referential transparency를 <b>깨뜨리는</b> 함수는?</p>
+  <ol>
+    <li><code>(DEFINE (square x) (* x x))</code></li>
+    <li>두 parameter의 합을 돌려주는 함수</li>
+    <li>호출될 때마다 global 변수 count를 1 늘리고 그 값을 돌려주는 함수</li>
+    <li>list의 길이를 재귀로 세는 함수</li>
+  </ol>
+  <p class="quiz-explain">referential transparency는 같은 parameter에 항상 같은 결과가 나온다는 성질입니다. count를 바꾸는 함수는 side effect가 있고, 인자가 같아도 호출할 때마다 다른 값을 돌려줍니다. 나머지 셋은 parameter만으로 결과가 정해집니다.</p>
+</div>
+</section>
+
+<section id="lisp">
+<h2>4. 최초의 functional 언어: Lisp</h2>
+<p>Lisp은 John McCarthy가 1959년 MIT에서 만들었습니다. Fortran으로 imperative 언어를 공부하는 것처럼 Lisp으로 functional 언어를 공부할 수 있습니다. 처음 버전을 빼면 Lisp의 모든 방언에는 imperative 스타일의 변수, 대입문, 반복이 들어 있고 최신 설계 개념을 대표하지도 않지만, functional programming의 기본 개념은 잘 보여 줍니다.</p>
+
+<h3>Atom과 list</h3>
+<p>원래의 Lisp에는 데이터 객체가 두 종류뿐이었습니다. <span class="term">atom</span>과 <span class="term">list</span>입니다. atom은 identifier 모양의 symbol이거나 숫자 literal입니다. atom과 list는 imperative 언어의 type과는 다르며, 원래의 Lisp은 typeless 언어였습니다.</p>
+<p>list는 원소를 괄호로 감싸서 적습니다. <code>(A B C D)</code>는 atom만 담은 단순한 list이고, <code>(A (B C) D (E (F G)))</code>는 원소가 네 개인 중첩 list입니다. 원소는 차례로 atom A, sublist (B C), atom D, sublist (E (F G))이고, 마지막 sublist의 두 번째 원소는 다시 sublist (F G)입니다.</p>
+<p>구현에서 list는 보통 연결 리스트로 저장합니다. 각 노드(<span class="term">cons cell</span>)는 pointer 두 개를 갖습니다. 첫 칸은 그 원소의 데이터, 곧 atom이나 중첩 list를 가리키고, 둘째 칸은 다음 노드를 가리킵니다. 마지막 노드의 둘째 칸은 특별한 값 <span class="term">nil</span>입니다. list 자체는 첫 노드를 가리키는 pointer로 참조합니다. 첫 칸이 CAR, 둘째 칸이 CDR이 가리키는 대상입니다.</p>
+
+<div class="widget">
+  <div class="widget-title">cons cell 그림 (box-and-pointer)</div>
+  <div class="widget-body">
+    <p class="hint">quote한 list나 CONS·LIST 식을 입력하면 메모리 구조를 그립니다. 위쪽 버튼은 책의 Figure 15.1, 15.2에 나오는 예입니다. CAR·CDR 버튼으로 pointer를 따라가 보세요. <code>(CONS 'A 'B)</code>처럼 두 atom을 CONS하면 dotted pair가 됩니다.</p>
+    <div id="w-cons"></div>
+  </div>
+</div>
+
+<h3>첫 Lisp interpreter</h3>
+<p>McCarthy는 원래 Fortran과 비슷한 M-notation(meta-notation)으로 프로그램을 쓰고 IBM 704 기계어로 compile하려고 했습니다. 그런데 그는 계산 가능성 연구에서 Turing machine보다 symbol list의 functional 처리가 더 자연스러운 계산 모델이라고 보았고, universal Turing machine처럼 <b>다른 어떤 Lisp 함수든 평가할 수 있는 universal Lisp 함수</b>를 만들고자 했습니다.</p>
+<p>그러려면 함수를 데이터와 같은 모양으로 적을 수 있어야 했습니다. 그래서 함수 호출도 list로 적기로 했습니다. 함수 이름을 맨 앞에 두는 prefix 표기이고, Cambridge Polish(요즘은 Cambridge prefix)라고 불렀습니다.</p>
+<pre>(+ 5 7)          ; 12
+(+ 3 4 7 6)      ; 20
+(function_name (LAMBDA (param1 … paramn) expression))   ; 이름에 lambda expression bind</pre>
+<p>이렇게 적은 것을 <span class="term">S-expression</span>(symbolic expression)이라고 했고, 나중에는 데이터와 코드를 가리지 않고 모든 Lisp 구조를 S-expression이라고 부르게 되었습니다. McCarthy가 만든 universal 함수 <span class="term">EVAL</span>을 보고 Russell과 Edwards가 이것이 곧 Lisp interpreter가 될 수 있음을 알아채고 바로 구현했습니다.</p>
+<ul>
+  <li>초기 Lisp 구현은 모두 EVAL을 본떴으므로 interpreter였습니다.</li>
+  <li>M-notation은 끝내 완성되지 않았고, S-expression이 Lisp의 유일한 표기가 되었습니다. <b>코드와 데이터가 같은 모양</b>이라는 성질은 뒤(6절)에서 다시 나옵니다.</li>
+  <li>조건식의 모양, 빈 list와 거짓을 모두 ()로 쓰는 것 같은 초기 설계의 특이한 점이 그대로 굳었습니다.</li>
+  <li>초기 Lisp은 함수를 호출한 쪽의 환경에서 평가하는 <b>dynamic scoping</b>을 썼습니다(<a href="ch05.html">5장</a>). 1975년 이전 방언 대부분이 그랬고, 지금의 방언은 static scoping을 쓰거나 둘 중에서 고르게 합니다.</li>
+</ul>
+<p>Lisp interpreter는 Lisp으로 짧게 작성할 수 있습니다. 그런 interpreter는 Lisp의 operational semantics를 Lisp으로 기술한 셈이고, 언어의 semantics가 단순하다는 증거가 됩니다.</p>
+</section>
+
+<section id="scheme">
+<h2>5. Scheme 입문</h2>
+<p>Scheme은 1970년대 중반 MIT에서 만든 Lisp 방언입니다. 작고, <b>static scoping만</b> 쓰며, 함수를 <span class="term">first-class</span> 개체로 다룹니다. 함수가 식의 값이 될 수 있고, list의 원소가 될 수 있고, parameter로 전달되거나 함수에서 반환될 수 있다는 뜻입니다. 이 절은 Scheme의 핵심 중 imperative 기능을 뺀 작은 부분만 다룹니다. 책을 따라 예약어와 미리 정의된 함수는 대문자로 적지만, Scheme은 대소문자를 구분하지 않습니다.</p>
+
+<h3>Interpreter와 기본 함수</h3>
+<p>대화형 Scheme interpreter는 read-evaluate-print loop(<span class="term">REPL</span>)입니다. 식을 읽고, EVAL로 평가하고, 값을 보여 주기를 끝없이 반복합니다. literal은 자기 자신으로 평가되고, primitive 함수 호출은 <b>먼저 parameter 식을 모두 평가한 뒤</b>(순서는 정해져 있지 않음) 그 값에 함수를 적용합니다. 주석은 세미콜론부터 줄 끝까지입니다.</p>
+<ul>
+  <li>산술: <code>+</code>, <code>-</code>, <code>*</code>, <code>/</code>. <code>+</code>와 <code>*</code>는 parameter가 0개 이상이고, 없으면 각각 0과 1을 돌려줍니다. <code>-</code>와 <code>/</code>는 첫 parameter에서 나머지를 차례로 빼거나 나눕니다. 그 밖에 MODULO, ROUND, MAX, MIN, LOG, SIN, SQRT 등이 있습니다.</li>
+  <li>숫자 predicate: <code>=</code>, <code>&gt;</code>, <code>&lt;</code>, <code>&gt;=</code>, <code>&lt;=</code>, EVEN?, ODD?, ZERO? 등. 이름이 단어인 predicate는 물음표로 끝납니다. Boolean 값은 <code>#T</code>와 <code>#F</code>이고, NOT으로 논리를 뒤집습니다.</li>
+</ul>
+<div class="callout warn">
+  <span class="callout-title">빈 list와 거짓</span>
+  책은 미리 정의된 predicate가 거짓으로 ()를 돌려주고, list를 Boolean으로 해석하면 빈 list가 거짓이라고 설명합니다. 초기 Lisp에서 이어진 관례입니다. 이 페이지의 interpreter는 지금의 Scheme 표준을 따라 <code>#F</code>만 거짓으로 취급합니다. 책의 예제 함수들은 모두 <code>#F</code>를 돌려주므로 결과는 같습니다.
+</div>
+
+<h3>함수 정의: LAMBDA와 DEFINE</h3>
+<p>Scheme에서 이름 없는 함수는 LAMBDA를 써서 적습니다. 이름 있는 함수처럼 list의 맨 앞에 두면 적용됩니다.</p>
+<pre>(LAMBDA (x) (* x x))          ; 제곱하는 이름 없는 함수
+((LAMBDA (x) (* x x)) 7)      ; 49</pre>
+<p>여기서 x는 <span class="term">bound variable</span>입니다. 평가가 시작될 때 7에 bind되고, 그 뒤로 바뀌지 않습니다.</p>
+<p><span class="term">DEFINE</span>은 두 가지 일을 합니다. 이름을 값에 bind하고, 이름을 lambda expression에 bind합니다. 함수를 정의할 때는 LAMBDA라는 단어를 생략하고 호출 모양의 prototype을 씁니다.</p>
+<pre>(DEFINE pi 3.14159)
+(DEFINE two_pi (* 2 pi))      ; Java의 final float TWO_PI = 2.0 * PI; 와 비슷
+(DEFINE (square number) (* number number))
+(DEFINE (hypotenuse side1 side2)
+    (SQRT (+ (square side1) (square side2))))</pre>
+<p>DEFINE으로 만든 것은 imperative 언어의 변수가 아니라 <b>이름 붙은 값</b>입니다. DEFINE은 <span class="term">special form</span>입니다. 일반 primitive처럼 parameter를 먼저 평가한다면 <code>(DEFINE x 10)</code>에서 아직 정의되지 않은 x를 평가하려다 오류가 날 것입니다. EVAL은 special form을 다른 방식으로 해석합니다.</p>
+
+<h3>제어 흐름: IF, COND, 재귀</h3>
+<pre>(DEFINE (factorial n)
+  (IF (&lt;= n 1)
+    1
+    (* n (factorial (- n 1)))
+))
+
+(DEFINE (leap? year)
+  (COND
+    ((ZERO? (MODULO year 400)) #T)
+    ((ZERO? (MODULO year 100)) #F)
+    (ELSE (ZERO? (MODULO year 4)))
+))</pre>
+<p>IF는 predicate, then 식, else 식을 받는 두 갈래 선택입니다. COND는 여러 갈래 선택으로(<a href="ch08.html">8장</a>), 위에서부터 predicate가 참인 첫 절의 식을 값으로 삼습니다. 세 번째 제어 수단은 반복을 표현하는 재귀입니다.</p>
+
+<h3>List 함수</h3>
+<p>EVAL은 primitive 함수의 parameter를 먼저 평가합니다. 그런데 parameter가 처리할 <b>데이터</b>라면 평가하면 안 됩니다. 그럴 때 <span class="term">QUOTE</span>를 씁니다. QUOTE는 parameter를 평가하지 않고 그대로 돌려주며, 보통 앞에 작은따옴표를 붙여 줄여 씁니다. <code>(QUOTE (A B))</code>와 <code>'(A B)</code>는 같습니다. 데이터와 코드의 모양이 같기 때문에 필요한 장치입니다.</p>
+<div class="table-scroll">
+<table>
+  <tr><th>식</th><th>결과</th><th>식</th><th>결과</th></tr>
+  <tr><td><code>(CAR '(A B C))</code></td><td>A</td><td><code>(CDR '(A B C))</code></td><td>(B C)</td></tr>
+  <tr><td><code>(CAR '((A B) C D))</code></td><td>(A B)</td><td><code>(CDR '((A B) C D))</code></td><td>(C D)</td></tr>
+  <tr><td><code>(CAR '(A))</code></td><td>A</td><td><code>(CDR '(A))</code></td><td>()</td></tr>
+  <tr><td><code>(CAR 'A)</code>, <code>(CAR '())</code></td><td>오류</td><td><code>(CDR 'A)</code>, <code>(CDR '())</code></td><td>오류</td></tr>
+  <tr><td><code>(CONS 'A '(B C))</code></td><td>(A B C)</td><td><code>(CONS '() '(A B))</code></td><td>(() A B)</td></tr>
+  <tr><td><code>(CONS '(A B) '(C D))</code></td><td>((A B) C D)</td><td><code>(CONS 'A 'B)</code></td><td>(A . B) — dotted pair</td></tr>
+</table>
+</div>
+<p>CAR와 CDR라는 이름은 첫 구현 기계인 IBM 704의 메모리 word가 address와 decrement 두 필드를 가졌고, 이를 꺼내는 명령이 CAR(contents of the address part of a register)와 CDR(contents of the decrement part)였던 데서 왔습니다. 두 필드에 list 노드의 두 pointer를 담은 것입니다.</p>
+<p>CONS는 CAR·CDR의 역연산입니다. 두 parameter가 새 list의 CAR와 CDR가 되므로 <code>(CONS (CAR a_list) (CDR a_list))</code>는 a_list와 같은 구조를 돌려줍니다. LIST는 가변 개수의 parameter로 list를 만들며, CONS를 중첩한 것의 줄임입니다. <code>(LIST 'apple 'orange 'grape)</code>는 <code>(CONS 'apple (CONS 'orange (CONS 'grape '())))</code>와 같습니다. 자주 쓰는 합성은 함수 하나로 제공됩니다. <code>(CADR x)</code>는 <code>(CAR (CDR x))</code>이고, C와 R 사이에 A와 D를 네 개까지 넣을 수 있습니다.</p>
+<pre>(CADDAR '((A B (C) D) E))
+= (CAR (CDR (CDR (CAR '((A B (C) D) E)))))
+= (CAR (CDR (CDR '(A B (C) D))))
+= (CAR (CDR '(B (C) D)))
+= (CAR '((C) D))
+= (C)</pre>
+
+<h3>Symbol과 list를 위한 predicate</h3>
+<ul>
+  <li><code>EQ?</code> — 두 parameter의 pointer가 같은지 봅니다. symbol은 중복해서 만들지 않으므로 같은 symbol이면 <code>#T</code>입니다. list나 숫자에 쓰면 구현에 따라 결과가 달라질 수 있습니다. <code>(EQ? '(A B) '(A B))</code>는 #F일 수도 #T일 수도 있습니다.</li>
+  <li><code>=</code> — 숫자에만 씁니다. <code>EQV?</code> — 숫자와 symbol 모두에 쓰는 값 비교입니다. 정수와 실수는 다르게 봅니다(<code>(EQV? 3.0 3)</code>은 #F). EQ?와 =가 EQV?보다 빠릅니다.</li>
+  <li><code>LIST?</code> — list이면 #T입니다. <code>(LIST? '())</code>도 #T입니다.</li>
+  <li><code>NULL?</code> — 빈 list인지 봅니다. <code>(NULL? '(()))</code>는 #F입니다. 빈 list를 원소로 하나 가진 list이기 때문입니다.</li>
+</ul>
+
+<h3>예제 함수</h3>
+<p>Scheme의 list 처리 함수는 대개 같은 모양입니다. 원소 하나를 CAR로 다루고, 나머지는 CDR에 대한 재귀로 처리합니다. 아래 <code>member</code>는 atom이 단순 list에 들어 있는지 검사합니다. 빈 list 검사가 맨 앞에 와야 합니다. 빈 list에 CAR를 적용하면 오류이기 때문입니다.</p>
+<pre>(DEFINE (member atm a_list)
+  (COND
+    ((NULL? a_list) #F)
+    ((EQ? atm (CAR a_list)) #T)
+    (ELSE (member atm (CDR a_list)))
+))</pre>
+<p>두 list가 같은지 비교하는 <code>equalsimp</code>는 원소가 atom인 단순 list만 다룹니다. sublist까지 끝까지 비교하는 <code>equal</code>은 대응하는 원소가 list이면 그 원소의 CAR와 CDR에 대해 다시 재귀합니다. divide-and-conquer가 잘 들어맞는 예이며, 시스템의 EQUAL?과 같은 일을 합니다. 두 list를 이어 붙이는 <code>append</code>는 첫 list의 원소를 CONS로 하나씩 두 번째 list 앞에 붙입니다.</p>
+<pre>(DEFINE (append list1 list2)
+  (COND
+    ((NULL? list1) list2)
+    (ELSE (CONS (CAR list1) (append (CDR list1) list2)))
+))</pre>
+
+<h3>LET</h3>
+<p>LET은 이름을 식의 값에 잠시 bind하는 local scope를 만듭니다(<a href="ch05.html">5장</a>). 공통 부분식을 뽑아낼 때 유용합니다. LET 안에서 이름을 새 값으로 다시 bind할 수는 없으므로, imperative 언어 block의 local 변수와는 다릅니다. 이름 자리에 식을 그대로 넣어도 의미가 같습니다. 사실 LET은 lambda expression을 인자에 적용한 것의 줄임입니다.</p>
+<pre>(LET ((alpha 7)) (* 5 alpha))
+((LAMBDA (alpha) (* 5 alpha)) 7)     ; 위와 같다</pre>
+
+<div class="widget">
+  <div class="widget-title">작은 Scheme interpreter</div>
+  <div class="widget-body">
+    <p class="hint">예제를 고르면 책의 함수가 들어갑니다. "전체 실행" 뒤에는 아래 입력 줄에서 같은 환경으로 계속 평가할 수 있습니다. 사용자 정의 함수를 부르면 호출(→)과 반환(←)이 trace에 들여쓰기로 나옵니다. DEFINE, LAMBDA, IF, COND, LET, LET*, AND, OR, QUOTE, EVAL과 CAR·CDR·CONS·LIST, NULL?·EQ?·EQV?·EQUAL?·LIST?, 산술·비교, MAP 등을 지원합니다. 정수와 실수를 구분하지 않으므로 <code>(EQV? 3.0 3)</code>은 #T가 됩니다.</p>
+    <div id="w-scheme"></div>
+  </div>
+</div>
+
+<div class="quiz" data-answer="3">
+  <p class="quiz-q"><code>(CONS '(A B) '(C D))</code>의 결과는?</p>
+  <ol>
+    <li><code>(A B C D)</code></li>
+    <li><code>((A B) (C D))</code></li>
+    <li><code>((A B) . (C D))</code>로 표시되는 dotted pair</li>
+    <li><code>((A B) C D)</code></li>
+  </ol>
+  <p class="quiz-explain">CONS의 첫 parameter는 새 cell의 CAR, 두 번째 parameter는 CDR가 됩니다. CAR가 list (A B)이고 CDR가 list (C D)이므로, (A B)를 첫 원소로 하고 C, D가 뒤에 이어지는 list입니다. CDR가 list이면 dotted pair로 표시하지 않습니다. 1번은 append의 결과, 2번은 LIST의 결과입니다.</p>
+</div>
+
+<div class="quiz" data-answer="0">
+  <p class="quiz-q">member 함수에서 <code>((NULL? a_list) #F)</code> 절을 <code>((EQ? atm (CAR a_list)) #T)</code> 절 <b>뒤로</b> 옮기면?</p>
+  <ol>
+    <li>찾는 atom이 list에 없으면, 결국 빈 list에 CAR를 적용하게 되어 오류가 난다.</li>
+    <li>아무 차이가 없다. COND는 모든 절을 동시에 검사한다.</li>
+    <li>찾는 atom이 있어도 항상 #F를 돌려준다.</li>
+    <li>무한 재귀에 빠진다.</li>
+  </ol>
+  <p class="quiz-explain">COND는 위에서부터 차례로 predicate를 평가합니다. atom이 없으면 재귀가 a_list = ()까지 내려가는데, 그때 EQ? 절이 먼저 평가되어 <code>(CAR '())</code>가 오류를 냅니다. 위의 interpreter에서 절 순서를 바꿔 직접 확인해 보세요.</p>
+</div>
+</section>
+
+<section id="tail">
+<h2>6. Tail recursion</h2>
+<p>재귀 호출이 함수의 <b>마지막 연산</b>이면 그 함수는 <span class="term">tail recursive</span>합니다. 재귀 호출의 반환값이 곧 바깥 호출의 반환값이 된다는 뜻입니다. 앞의 member는 tail recursive입니다. 이런 함수는 compiler가 자동으로 반복으로 바꿀 수 있어서 재귀 형태보다 빠르게 실행됩니다.</p>
+<p>반면 factorial의 마지막 연산은 곱셈입니다. 재귀가 풀려 나오면서 곱셈을 하므로, 곱할 수 n을 각 activation record instance에 저장해 두어야 합니다(<a href="ch10.html">10장</a>). 효율을 위해 이런 함수를 <b>accumulating parameter</b>와 helper 함수를 써서 tail recursive로 바꾸는 방법이 있습니다.</p>
+<pre>(DEFINE (facthelper n factpartial)
+  (IF (&lt;= n 1)
+    factpartial
+    (facthelper (- n 1) (* n factpartial))
+))
+(DEFINE (factorial n)
+  (facthelper n 1)
+)</pre>
+<p>이제 결과는 재귀가 풀릴 때가 아니라 재귀 호출을 하는 동안에 계산됩니다. activation record instance에 쓸모 있는 것이 남지 않으므로, 호출이 몇 번이든 instance는 하나면 충분합니다. Scheme 언어 정의는 Scheme 처리기가 모든 tail recursion을 반복으로 바꾸도록 <b>요구</b>합니다. 그러니 재귀로 반복을 표현할 때는 tail recursive로 쓰는 것이 효율에 중요합니다. 일부 최적화 compiler는 tail recursive가 아닌 함수를 tail recursive로 바꾸기도 합니다.</p>
+
+<div class="widget">
+  <div class="widget-title">Stack 깊이 비교: 보통 재귀 vs tail 재귀</div>
+  <div class="widget-body">
+    <p class="hint">n을 정하고 세 방식을 바꿔 가며 "다음"을 눌러 보세요. 위의 interpreter로 실제 평가한 trace에서 run-time stack을 그립니다. 오른쪽 막대는 단계별 stack 깊이입니다.</p>
+    <div id="w-tail"></div>
+  </div>
+</div>
+
+<div class="quiz" data-answer="2">
+  <p class="quiz-q">다음 중 tail recursive인 함수는?</p>
+  <ol>
+    <li><code>(DEFINE (adder l) (COND ((NULL? l) 0) (ELSE (+ (CAR l) (adder (CDR l))))))</code></li>
+    <li><code>(DEFINE (append l1 l2) (COND ((NULL? l1) l2) (ELSE (CONS (CAR l1) (append (CDR l1) l2)))))</code></li>
+    <li><code>(DEFINE (last l) (COND ((NULL? (CDR l)) (CAR l)) (ELSE (last (CDR l)))))</code></li>
+    <li><code>(DEFINE (doit n) (IF (= n 0) 0 (+ n (doit (- n 1)))))</code></li>
+  </ol>
+  <p class="quiz-explain">last의 재귀 호출 결과는 아무 가공 없이 그대로 반환됩니다. 나머지는 재귀 호출이 끝난 뒤에 +나 CONS를 해야 하므로 마지막 연산이 재귀 호출이 아닙니다. doit는 accumulating parameter를 하나 더해 <code>(doit-helper n acc)</code> 꼴로 바꾸면 tail recursive가 됩니다.</p>
+</div>
+</section>
+
+<section id="forms-code">
+<h2>7. Scheme의 functional form과 코드를 만드는 함수</h2>
+<h3>합성과 apply-to-all</h3>
+<p>함수 합성은 원래의 Lisp이 제공한 유일한 primitive functional form이었고, Scheme을 포함한 이후의 방언도 모두 제공합니다. Scheme에서 compose는 LAMBDA로 새 함수를 만들어 돌려주는 함수로 쓸 수 있습니다.</p>
+<pre>(DEFINE (compose f g) (LAMBDA (x) (f (g x))))
+((compose CAR CDR) '((a b) c d))       ; c   (CADR의 다른 형태)
+((compose CDR CAR) '((a b) c d))       ; (b) (CDAR의 다른 형태)
+(DEFINE (third a_list)
+  ((compose CAR (compose CDR CDR)) a_list))   ; CADDR</pre>
+<p>apply-to-all의 가장 단순한 형태가 map입니다. 함수와 list를 받아 각 원소에 함수를 적용한 결과의 list를 돌려줍니다. 정의는 짧지만 복잡한 functional form을 표현합니다.</p>
+<pre>(DEFINE (map fun a_list)
+  (COND
+    ((NULL? a_list) '())
+    (ELSE (CONS (fun (CAR a_list)) (map fun (CDR a_list))))
+))
+(map (LAMBDA (num) (* num num num)) '(3 4 2 6))   ; (27 64 8 216)</pre>
+<p>EVAL이 LAMBDA 식을 평가하면 이름만 없을 뿐 미리 정의된 함수와 같은 모양의 함수가 만들어지고, 여기서는 그 함수가 list의 각 원소에 곧바로 적용됩니다.</p>
+
+<h3>코드를 만드는 함수</h3>
+<p>프로그램과 데이터가 같은 구조라는 사실을 이용하면, 프로그램이 식을 만들어 EVAL로 평가할 수 있습니다. 숫자 list의 합을 구한다고 해 봅시다. <code>+</code>는 atom parameter만 받으므로 list에 바로 쓸 수 없습니다. 재귀로 더하는 방법이 있고,</p>
+<pre>(DEFINE (adder a_list)
+  (COND
+    ((NULL? a_list) 0)
+    (ELSE (+ (CAR a_list) (adder (CDR a_list))))
+))
+(adder '(3 4 5)) → (+ 3 (adder (4 5))) → (+ 3 (+ 4 (adder (5))))
+                 → (+ 3 (+ 4 (+ 5 (adder ())))) → (+ 3 (+ 4 (+ 5 0))) → … → 12</pre>
+<p>list 앞에 atom <code>+</code>를 CONS해서 <b>호출식 자체를 만든 다음</b> EVAL에 넘기는 방법도 있습니다. <code>'+</code>에 quote를 붙인 것은 CONS를 평가할 때 + 함수를 평가하지 않게 하기 위해서입니다.</p>
+<pre>(DEFINE (adder a_list)
+  (COND
+    ((NULL? a_list) 0)
+    (ELSE (EVAL (CONS '+ a_list)))
+))
+(adder '(3 4 5)) → (EVAL (+ 3 4 5)) → 12</pre>
+<p>초기 Scheme의 EVAL은 프로그램의 가장 바깥 scope에서 식을 평가했고, Scheme 4부터는 평가할 scope를 두 번째 parameter로 받습니다. 위 예와 interpreter에서는 간단하게 하려고 생략했습니다.</p>
+</section>
+
+<section id="common-lisp">
+<h2>8. Common Lisp</h2>
+<p>Common Lisp은 1980년대 초 여러 Lisp 방언(Scheme 포함)의 기능을 하나로 합치려고 만든 언어입니다. 여러 언어의 합집합에 가까우므로 C++이나 C#처럼 크고 복잡합니다. 기본은 원래의 Lisp이어서 문법, primitive 함수, 근본 성격은 거기서 왔습니다. factorial을 Common Lisp으로 쓰면 첫 줄 <code>(DEFUN factorial (n)</code>만 Scheme과 다릅니다.</p>
+<ul>
+  <li>record, array, complex number, 문자열 등 많은 data type, 강력한 입출력, 함수와 데이터를 묶고 접근을 제어하는 package를 제공합니다. imperative 구성 요소와 mutable type도 있습니다.</li>
+  <li>static scoping이 기본이지만 변수를 "special"로 선언하면 dynamic scoping이 됩니다. 둘의 장점을 모두 인정한 결과입니다.</li>
+  <li><span class="term">macro</span>로 언어를 확장합니다. 미리 정의된 함수 중에도 macro가 있습니다(예: DOLIST). macro는 먼저 펼쳐지고(expand), 펼쳐진 Lisp 코드가 평가됩니다. 사용자는 DEFMACRO로 macro를 정의합니다.</li>
+  <li>backquote(<code>`</code>)는 QUOTE와 비슷하지만 쉼표를 붙인 부분만 평가합니다. <code>`(a (* 3 4) c)</code>는 <code>(a (* 3 4) c)</code>이고 <code>`(a ,(* 3 4) c)</code>는 <code>(a 12 c)</code>입니다.</li>
+  <li>reader 단계에서 펼쳐지는 <b>reader macro</b>도 있습니다. 작은따옴표가 QUOTE 호출로 펼쳐지는 것이 그 예이고, 사용자가 새로 정의할 수도 있습니다.</li>
+</ul>
+<p>Scheme과 Common Lisp은 여러모로 반대입니다. Scheme은 static scoping만 쓰고 교육용으로 설계되어 작고 단순하며, Common Lisp은 상업용 언어로 여러 방언과의 호환을 목표로 해서 커졌습니다. Common Lisp은 AI 응용 등에서 널리 쓰였고, Scheme은 대학의 functional programming 강의에서 많이 쓰입니다. 객체지향 확장으로 CLOS(Common Lisp Object System)가 있습니다.</p>
+</section>
+
+<section id="ml">
+<h2>9. ML</h2>
+<p>ML은 Scheme처럼 static scope를 쓰는 functional 언어이지만 중요한 차이가 있습니다. ML은 <b>strongly typed</b> 언어이고 Scheme은 사실상 typeless입니다. 모든 변수와 식의 타입을 정적으로 결정할 수 있습니다. 함수 parameter와 반환값의 타입을 선언할 수 있지만, <span class="term">type inference</span> 덕분에 대개 생략합니다. 문법도 Lisp보다 imperative 언어에 가까워서 산술식을 infix로 씁니다.</p>
+<p>ML에도 imperative 언어의 변수는 없습니다. identifier는 값의 이름이고, 한 번 정하면 바뀌지 않습니다. Java의 final 선언과 비슷합니다. 선언된 identifier와 그 타입은 <span class="term">evaluation environment</span>라는 표(실행 시간 symbol table과 비슷)에 들어갑니다.</p>
+
+<h3>Type inference</h3>
+<pre>fun circumf(r) = 3.14159 * r * r;     (* real -> real : literal이 real *)
+fun times10(x) = 10 * x;              (* int -> int   : literal이 int *)
+fun square(x) = x * x;                (* int -> int   : 기본 숫자 타입이 int *)
+fun square(x) : real = x * x;         (* real -> real : 반환 타입으로 추론 *)</pre>
+<p>세 번째 square에는 타입의 단서가 <code>*</code> 연산자뿐입니다. 산술 연산자이므로 숫자 타입이어야 하고, ML의 기본 숫자 타입은 int이므로 int로 정해집니다. 그래서 <code>square(2.75)</code>는 오류입니다. ML은 real을 int로 coerce하지 않습니다. 또 ML은 overloading을 허용하지 않으므로 int 버전과 real 버전이 함께 있을 수 없고, 나중에 정의한 것만 남습니다. <code>(x : real)</code>을 parameter나 본문의 어느 x에 붙여도 결과는 같습니다.</p>
+
+<h3>Pattern matching</h3>
+<p>Scheme에서는 COND로 parameter의 값을 검사했습니다. ML에서는 수학의 경우 나누기 정의처럼, <b>parameter의 모양</b>에 따라 서로 다른 정의를 적을 수 있습니다. 정의들은 <code>|</code>로 구분하고, 위에서부터 parameter와 pattern을 맞춰 봅니다.</p>
+<pre>fun fact(0) = 1
+|   fact(1) = 1
+|   fact(n : int): int = n * fact(n - 1);
+
+fun length([]) = 0
+|   length(h :: t) = 1 + length(t);
+
+fun append([], lis2) = lis2
+|   append(h :: t, lis2) = h :: append(t, lis2);</pre>
+<p><code>hd</code>, <code>tl</code>, <code>::</code>가 Scheme의 CAR, CDR, CONS에 해당합니다(<a href="ch06.html">6장</a>). formal parameter 자리의 <code>(h :: t)</code>는 사실 head와 tail이라는 parameter <b>두 개</b>이고, 대응하는 actual parameter는 list 하나입니다. 그래서 ML에서는 hd, tl을 Scheme의 CAR, CDR만큼 자주 쓰지 않습니다.</p>
+
+<h3>val, let, 그리고 higher-order 함수</h3>
+<p><code>val new_name = expression;</code>은 이름을 값에 bind합니다. 대입문처럼 보이지만 아닙니다. 같은 이름으로 다시 val을 쓰면 evaluation environment에 <b>새 항목</b>이 생기고 이전 항목은 보이지 않게 될 뿐이며, 새 binding의 타입은 이전과 달라도 됩니다. val은 보통 let 식 안에서 씁니다.</p>
+<pre>let val radius = 2.7
+    val pi = 3.14159
+in pi * radius * radius
+end;
+
+filter(fn(x) => x &lt; 100, [25, 1, 50, 711, 100, 150, 27, 161, 3]);   (* [25, 1, 50, 27, 3] *)
+fun cube x = x * x * x;
+val cubeList = map cube;
+val newList = cubeList [1, 3, 5];       (* [1, 27, 125] *)
+val h = g o f;                          (* 함수 합성: f 다음 g *)</pre>
+<p>lambda expression은 <code>fun</code> 대신 <code>fn</code>으로 적습니다. map은 함수 하나를 받아 "list를 받는 함수"를 돌려줍니다. 합성 연산자는 소문자 <code>o</code>입니다.</p>
+
+<h3>Currying과 partial evaluation</h3>
+<p>엄밀히 말하면 ML 함수는 parameter를 하나만 받습니다. 여러 parameter는 tuple 하나로 취급합니다. <span class="term">currying</span>은 parameter가 여럿인 함수를, parameter 하나를 받아 "나머지 parameter를 받는 함수"를 돌려주는 함수로 바꾸는 것입니다(Haskell Curry의 이름을 땄습니다). ML에서는 쉼표와 괄호를 빼고 쓰면 curried 형태가 됩니다.</p>
+<pre>fun add a b = a + b;      (* int를 받아 "int를 받는 함수"를 돌려준다 *)
+add 3 5;                  (* 8 *)
+fun add5 x = add 5 x;     (* partial evaluation *)
+val num = add5 10;        (* 15 *)</pre>
+<p><span class="term">partial evaluation</span>은 왼쪽 parameter 몇 개에만 실제 값을 주어 함수를 평가하는 것입니다. curried 함수 하나에서 원하는 만큼 새 함수를 만들 수 있습니다. Scheme에서도 <code>(DEFINE (add y) (LAMBDA (x) (+ y x)))</code>로 curried 함수를 만들고 <code>((add 3) 4)</code>로 부를 수 있습니다. ML에는 enumerated type, array, tuple, exception handling, ADT를 위한 module도 있으며, Haskell, Caml, OCaml, F#에 큰 영향을 주었습니다.</p>
+
+<div class="widget">
+  <div class="widget-title">Pattern matching과 type inference 따라가기</div>
+  <div class="widget-body">
+    <p class="hint">"패턴 매칭" 탭: 함수와 인자를 고르고 "다음"을 누르면, 호출마다 위에서부터 정의를 맞춰 보는 과정과 호출 stack이 보입니다. 정수는 <code>4</code>, list는 <code>[5, 7, 9]</code>, 인자 두 개는 <code>[1, 2], [3, 4]</code>처럼 입력합니다. Haskell의 guard 버전 fact에 음수를 넣어 보세요. "type inference" 탭: 선언 없는 ML 정의에서 타입이 정해지는 근거를 한 줄씩 봅니다.</p>
+    <div id="w-ml"></div>
+  </div>
+</div>
+
+<div class="quiz" data-answer="1">
+  <p class="quiz-q">ML에서 <code>fun square(x) = x * x;</code>를 정의한 뒤 <code>square(2.75);</code>를 호출하면?</p>
+  <ol>
+    <li>7.5625를 돌려준다. 2.75에 맞춰 square가 real 버전으로 다시 추론된다.</li>
+    <li>타입 오류. square는 int -> int로 추론되었고 ML은 real을 int로 coerce하지 않는다.</li>
+    <li>2.75를 2로 바꿔 4를 돌려준다.</li>
+    <li>ML은 overloading을 지원하므로 real 버전이 자동으로 함께 만들어진다.</li>
+  </ol>
+  <p class="quiz-explain">x * x에는 타입 단서가 연산자뿐이라 기본 숫자 타입 int가 선택됩니다. ML은 coercion도 overloading도 하지 않습니다. real을 받으려면 <code>fun square(x) : real = x * x;</code>처럼 타입을 하나 적어 주어야 하고, 그러면 int 버전은 사라집니다.</p>
+</div>
+</section>
+
+<section id="haskell">
+<h2>10. Haskell</h2>
+<p>Haskell은 ML과 문법이 비슷하고, static scope, strong typing, 같은 type inference 방법을 씁니다. ML과 구별되는 특징은 세 가지입니다.</p>
+<div class="grid">
+  <div class="card"><h4>overloading</h4><p>Haskell 함수는 overload할 수 있습니다. 그래서 <code>square x = x * x</code>는 polymorphism 덕분에 어떤 숫자 타입이든 받습니다.</p></div>
+  <div class="card"><h4>nonstrict semantics</h4><p>ML을 포함한 대부분의 언어는 strict semantics를 쓰지만 Haskell은 nonstrict입니다. lazy evaluation이 가능합니다.</p></div>
+  <div class="card"><h4>pure</h4><p>side effect가 있는 식이나 문장이 없습니다. ML은 mutable array 같은 side effect를 일부 허용합니다.</p></div>
+</div>
+
+<h3>Pattern, guard, list</h3>
+<pre>fact 0 = 1
+fact 1 = 1
+fact n = n * fact (n - 1)
+
+fib 0 = 1
+fib 1 = 1
+fib (n + 2) = fib (n + 1) + fib n
+
+fact n
+  | n == 0 = 1
+  | n == 1 = 1
+  | n &gt; 1  = n * fact(n - 1)
+
+sub n
+  | n &lt; 10    = 0
+  | n &gt; 100   = 2
+  | otherwise = 1</pre>
+<p>함수 정의를 여는 예약어(ML의 fun)가 없고, 대안 정의들이 모두 같은 모양입니다. <span class="term">guard</span>는 그 정의를 적용할 조건을 붙입니다. guard를 쓴 fact는 동작하는 범위로 actual parameter를 제한하므로 앞의 정의보다 정확합니다. 이런 꼴을 conditional expression이라고 부르며, <a href="ch08.html">8장</a>의 guarded command와 닮았습니다.</p>
+<p>list는 대괄호로 적습니다. <code>++</code>는 이어 붙이기, <code>:</code>는 infix CONS, <code>..</code>는 등차수열입니다. <code>5:[2, 7, 9]</code>는 <code>[5, 2, 7, 9]</code>, <code>[1, 3..11]</code>은 <code>[1, 3, 5, 7, 9, 11]</code>입니다. ML은 <code>:</code>를 타입 표시에, <code>::</code>를 CONS에 쓰는데 Haskell은 정확히 반대입니다.</p>
+<pre>product [] = 1
+product (a:x) = a * product x
+fact n = product [1..n]</pre>
+
+<h3>List comprehension</h3>
+<p>list comprehension(<a href="ch06.html">6장</a>)은 집합의 조건 제시법처럼 list를 정의합니다. <code>[n * n * n | n &lt;- [1..50]]</code>은 "n을 1부터 50까지 가져와 만든 n*n*n의 list"입니다. <code>n &lt;- [1..50]</code> 같은 qualifier를 <span class="term">generator</span>, Boolean 식인 qualifier를 <span class="term">test</span>라고 합니다.</p>
+<pre>factors n = [ i | i &lt;- [1..n `div` 2], n `mod` i == 0]
+
+sort [] = []
+sort (h:t) = sort [b | b &lt;- t, b &lt;= h]
+             ++ [h] ++
+             sort [b | b &lt;- t, b &gt; h]</pre>
+<p>backtick으로 감싼 <code>div</code>, <code>mod</code>는 infix로 쓴다는 표시입니다. quicksort는 head보다 작거나 같은 원소들을 정렬한 것, head, 큰 원소들을 정렬한 것을 차례로 잇습니다. imperative 언어로 쓴 같은 알고리즘보다 훨씬 짧습니다.</p>
+
+<h3>Lazy evaluation</h3>
+<p>모든 actual parameter를 완전히 평가해야 하는 언어를 <span class="term">strict</span>하다고 합니다. 그러면 함수의 값이 parameter 평가 순서에 좌우되지 않습니다. 이 요구가 없는 언어는 <span class="term">nonstrict</span>입니다. nonstrict 언어는 필요 없는 평가를 피하므로 대개 더 효율적이고(Boolean 식의 short-circuit evaluation과 비슷합니다), strict 언어로는 할 수 없는 일도 할 수 있습니다. 그 바탕이 <span class="term">lazy evaluation</span>입니다. 식은 그 값이 <b>필요할 때, 필요한 만큼만</b> 평가됩니다.</p>
+<ul>
+  <li>Scheme은 함수를 부르기 전에 parameter를 모두 평가하므로 strict입니다.</li>
+  <li>lazy evaluation에서는 어떤 실행에서 쓰이지 않는 parameter는 평가하지 않습니다. 일부만 필요하면 나머지는 평가하지 않은 채 남겨 둡니다.</li>
+  <li>actual parameter는 함수 안에 여러 번 나와도 많아야 한 번 평가됩니다.</li>
+</ul>
+<p>그래서 <b>무한 자료구조</b>를 정의할 수 있습니다.</p>
+<pre>positives = [0..]
+evens = [2, 4..]
+squares = [n * n | n &lt;- [0..]]
+
+member b [] = False
+member b (a:x) = (a == b) || member b x
+
+member2 n (m:x)
+  | m &lt; n     = member2 n x
+  | m == n    = True
+  | otherwise = False</pre>
+<p><code>member 16 squares</code>는 16이 나올 때까지만 squares를 계산하고 True를 돌려줍니다. 그러나 이 member는 찾는 수가 제곱수가 아니면 끝나지 않습니다. squares가 계속 원소를 만들어 내기 때문입니다. 오름차순 list라는 점을 이용해, 찾는 수보다 큰 원소를 만나면 False로 끝내는 것이 member2입니다.</p>
+<p>lazy evaluation은 모듈화 도구도 됩니다. <code>f(g(x))</code>에서 g가 많은 데이터를 조금씩 만들고 f가 그것을 조금씩 처리한다고 합시다. imperative 언어라면 g가 전체 출력을 파일로 만든 뒤 f가 그 파일을 읽을 것입니다. lazy evaluation에서는 g가 f가 시작하기에 충분한 만큼만 실행되고, f가 더 원할 때 다시 이어서 실행됩니다. f가 끝나면 g도 멈추므로 g가 끝나지 않는 함수여도 됩니다. 후보를 많이 만드는 generator와 그중 알맞은 것을 고르는 selector로 프로그램을 나눌 수 있습니다. 대가는 훨씬 복잡한 semantics와 느린 실행 속도입니다.</p>
+
+<div class="widget">
+  <div class="widget-title">Haskell: 무한 list와 list comprehension</div>
+  <div class="widget-body">
+    <p class="hint">"무한 list" 탭: list와 연산을 골라 "다음"을 누르면, 원소가 요구될 때마다 하나씩 계산되는 모습이 보입니다. <code>member 15 squares</code>와 <code>member2 15 squares</code>를 비교해 보세요. "list comprehension" 탭: 식을 고치면 generator가 만드는 조합과 test 결과가 표로 나옵니다(끝 값이 있는 range만 지원).</p>
+    <div id="w-haskell"></div>
+  </div>
+</div>
+
+<div class="quiz" data-answer="3">
+  <p class="quiz-q"><code>take 3 squares</code>를 lazy evaluation으로 평가할 때 squares의 원소는 몇 개 계산될까요?</p>
+  <ol>
+    <li>무한히 많다. squares를 먼저 다 만들어야 take를 적용할 수 있다.</li>
+    <li>squares 전체를 계산하지만, 메모리 한도에서 자동으로 멈춘다.</li>
+    <li>4개. 끝을 확인하려고 하나를 더 계산한다.</li>
+    <li>3개. take가 요구한 만큼만 계산된다.</li>
+  </ol>
+  <p class="quiz-explain">lazy evaluation에서는 값이 필요할 때 필요한 만큼만 계산합니다. take 3은 원소 세 개(0, 1, 4)를 요구할 뿐이므로 그 뒤의 원소는 평가되지 않습니다. 1번은 strict semantics일 때 벌어지는 일입니다.</p>
+</div>
+</section>
+
+<section id="fsharp">
+<h2>11. F#과 imperative 언어의 functional 지원</h2>
+<h3>F#</h3>
+<p>F#은 ML과 Haskell의 후손인 OCaml을 핵심으로 하는 .NET functional 언어입니다. 근본은 functional이지만 imperative 기능과 객체지향도 지원합니다. 완전한 IDE, imperative·객체지향·functional 프로그래밍을 모두 지원하는 큰 라이브러리, 다른 .NET 언어와의 상호 운용성을 갖췄습니다. F# class를 다른 언어에서 쓰고 상속할 수 있고, 그 반대도 됩니다.</p>
+<ul>
+  <li>data type: tuple, list, ML의 union을 확장한 discriminated union, 이름 붙은 component를 가진 record, mutable·immutable array.</li>
+  <li><b>sequence</b>(<code>seq&lt;int&gt;</code>)는 lazy하게 생성되므로 무한할 수 있습니다. <code>seq {0..100000000}</code>을 출력하면 앞의 네 원소만 만들어 <code>seq[0; 1; 2; 3;...]</code>으로 보여 줍니다. list와 array는 lazy하지 않아서 전체가 메모리에 있습니다. <code>seq {for i in 1..5 -&gt; (i, i * i * i)}</code>는 list comprehension의 한 형태입니다.</li>
+  <li>이름 있는 함수는 let으로, lambda expression은 <code>fun</code>으로 정의합니다(<code>(fun a b -&gt; a / b)</code>). 함수의 범위는 들여쓰기로 나타냅니다. 재귀 함수에는 이름 앞에 <code>rec</code>를 붙입니다. ML처럼 숫자 coercion을 하지 않습니다.</li>
+  <li>함수 안의 이름은 같은 이름의 let으로 다시 정의할 수 있고, 그러면 이전 이름의 scope가 끝납니다(outscope).</li>
+  <li>두 가지 중요한 연산자: <b>pipeline</b> <code>|&gt;</code>는 왼쪽 값을 오른쪽 함수 호출의 마지막 parameter로 보냅니다. <b>합성</b> <code>&gt;&gt;</code>에서 <code>(f &gt;&gt; g) x</code>는 수학의 g(f(x))입니다.</li>
+</ul>
+<pre>let myNums = [1; 2; 3; 4; 5]
+let evensTimesFive = myNums
+    |&gt; List.filter (fun n -&gt; n % 2 = 0)
+    |&gt; List.map (fun n -&gt; 5 * n)        // [10; 20]
+let add a b = a + b;;
+let add5 = add 5;;                       // partial evaluation</pre>
+<p>F#은 parameter list 문법이 모든 함수에서 같아서 parameter가 둘 이상인 함수는 모두 curry할 수 있습니다. 과거 functional 언어를 바탕으로 하면서 오늘날 널리 쓰이는 거의 모든 프로그래밍 방법론을 지원하고, 다른 언어와의 상호 운용을 처음부터 고려해 설계한 첫 functional 언어라는 점이 흥미롭습니다.</p>
+
+<h3>주로 imperative인 언어의 functional 지원</h3>
+<p>과거 imperative 언어의 가장 큰 제약은 higher-order function을 지원하지 않는다는 점이었습니다. 지난 십여 년 사이 lambda expression 같은 이름 없는 함수가 JavaScript, Python, Ruby, Java, C#에 들어왔습니다.</p>
+<div class="table-scroll">
+<table>
+  <tr><th>언어</th><th>예</th><th>특징</th></tr>
+  <tr><td>C#</td><td><code>Array.FindAll(numbers, n =&gt; n &gt; 0)</code><br><code>Func&lt;int, int, int&gt; eval1 = (a, b) =&gt; 3 * a + (b / 2);</code></td><td>lambda expression은 delegate의 instance입니다. parameter와 반환 타입은 추론합니다. 바깥 변수를 쓰면 그 변수(captured variable)의 lifetime이 늘어나고, 그런 lambda가 closure입니다.</td></tr>
+  <tr><td>Java 8</td><td><code>(a, b) -&gt; a + b</code></td><td>C#과 같지만 <code>=&gt;</code> 대신 <code>-&gt;</code>를 씁니다. 그전에는 코드를 메서드에 넘기려면 class를 정의하고 instance를 넘겨야 했습니다.</td></tr>
+  <tr><td>Python</td><td><code>map(lambda x: x ** 3, [2, 4, 6, 8])</code><br><code>add5 = partial(add, 5)</code></td><td>한 문장짜리 이름 없는 함수. filter, map과 partial function application을 지원합니다.</td></tr>
+  <tr><td>Ruby</td><td><code>times = lambda {|a, b| a * b}</code><br><code>times5 = times.curry.(5)</code></td><td>block은 메서드에 보내는 subprogram이고, lambda로 subprogram 객체로 바꿀 수 있습니다. curry도 됩니다.</td></tr>
+</table>
+</div>
+<p>JavaScript는 이름 있는 함수와 같은 문법에서 이름만 빼면 이름 없는 함수가 됩니다.</p>
+</section>
+
+<section id="compare">
+<h2>12. Functional 언어와 imperative 언어의 비교</h2>
+<div class="table-scroll">
+<table>
+  <tr><th style="width:20%">관점</th><th>functional 언어</th><th>imperative 언어</th></tr>
+  <tr><td>문법</td><td>매우 단순할 수 있습니다. Lisp은 코드와 데이터 모두 list 구조입니다.</td><td>훨씬 복잡해서 배우고 쓰기 어렵습니다.</td></tr>
+  <tr><td>semantics</td><td>단순합니다. 반복이 없으니 denotational semantics에서 loop를 재귀로 바꿀 필요가 없고(<a href="ch03.html">3장</a>), side effect가 없다는 가정도 현실적입니다.</td><td>C 계열은 식에 side effect가 있어서 3장의 "side effect 없음" 가정은 비현실적입니다.</td></tr>
+  <tr><td>생산성</td><td>분야에 따라 프로그램 크기가 imperative의 10~25% 정도라는 보고가 있어 4~10배 생산성을 주장하기도 합니다.</td><td>하지만 코드 줄 수만으로 생산성을 잴 수는 없습니다. imperative 프로그램에는 변수 초기화처럼 아주 단순한 줄이 많습니다.</td></tr>
+  <tr><td>실행 효율</td><td>지금은 대부분 compiler가 있습니다. 그래도 lazy evaluation 같은 특성 때문에 평균적으로 imperative 프로그램의 두 배 정도 시간이 걸린다고 추정합니다.</td><td>von Neumann 기계에서 효율적으로 돌도록 설계되었다는 큰 이점이 있습니다.</td></tr>
+  <tr><td>가독성</td><td><code>sumCubes n = sum (map (^3) [1..n])</code> — list를 만들고, 세제곱을 map하고, 더한다는 세 단계만 적습니다.</td><td>변수와 반복 제어의 세부(합계 변수, index 변수)가 논리를 가립니다.</td></tr>
+  <tr><td>concurrency</td><td>함수끼리 side effect도 nonlocal 변수 의존도 없으므로 무엇을 동시에 실행할지 정하기 쉽습니다. Multilisp처럼 함수를 별도 thread에서 평가하라고 지정만 할 수도 있고, 공유하는 immutable 데이터에는 동기화가 필요 없습니다.</td><td>프로그래머가 정적으로 task를 나누고 동기화해야 합니다(<a href="ch13.html">13장</a>).</td></tr>
+</table>
+</div>
+<pre>int sum_cubes(int n){
+  int sum = 0;
+  for(int index = 1; index &lt;= n; index++)
+    sum += index * index * index;
+  return sum;
+}</pre>
+<p>가장 근본적인 차이는 state입니다. imperative 프로그래밍에서는 프로그램의 각 단계마다 많은 변수의 값을 신경 써야 하지만, pure functional 프로그래밍에는 state가 없으니 그럴 필요가 없습니다.</p>
+<p>그런데도 functional 언어가 더 널리 쓰이지 못한 이유를 하나로 꼽기는 어렵습니다. 초기 구현이 느렸던 탓도 있고, 지금도 functional 프로그램은 느리다고 믿는 사람이 있습니다. 대부분의 프로그래머가 imperative 언어로 프로그래밍을 배우기 때문에 functional 프로그램이 낯설고 어렵게 느껴지는 점도 큽니다. functional 언어로 시작한 사람은 그런 낯섦을 느끼지 않습니다.</p>
+
+<div class="quiz" data-answer="0">
+  <p class="quiz-q">pure functional 언어가 concurrent 실행에 유리한 이유로 가장 알맞은 것은?</p>
+  <ol>
+    <li>함수가 side effect를 만들지 않고 nonlocal 변수에 의존하지 않으므로, 어떤 함수 호출을 동시에 평가해도 되는지 판단하기 쉽다.</li>
+    <li>functional 언어는 모두 thread를 기본으로 제공한다.</li>
+    <li>재귀 호출은 항상 별도 processor에서 실행된다.</li>
+    <li>lazy evaluation이 모든 식을 동시에 평가하게 만든다.</li>
+  </ol>
+  <p class="quiz-explain">concurrency의 어려움은 공유 state를 동기화하는 데서 옵니다. pure functional 프로그램에는 바꿀 수 있는 state가 없어서, 호출식의 actual parameter들을 동시에 평가해도 결과가 같고, 공유 데이터도 immutable이라 동기화가 필요 없습니다.</p>
+</div>
+</section>
+
+<section id="summary">
+<h2>핵심 정리</h2>
+<ul class="summary">
+  <li><b>수학적 함수</b> — domain에서 range로의 mapping입니다. 평가는 재귀와 조건식으로 제어하고, side effect와 state가 없습니다. lambda expression은 이름 없는 함수 그 자체입니다.</li>
+  <li><b>Functional form</b> — 함수를 받거나 돌려주는 higher-order function입니다. 합성 f ∘ g는 g를 먼저 적용하고, apply-to-all(map)은 list의 모든 원소에 함수를 적용합니다.</li>
+  <li><b>Referential transparency</b> — 같은 parameter에는 항상 같은 결과. 변수와 대입이 없어 반복 대신 재귀를 쓰고, semantics와 testing이 단순해집니다.</li>
+  <li><b>Lisp</b> — atom과 list, 두 pointer를 가진 cons cell로 된 연결 리스트. 코드와 데이터가 같은 S-expression이고, universal 함수 EVAL이 그대로 첫 interpreter가 되었습니다. 초기에는 dynamic scoping을 썼습니다.</li>
+  <li><b>Scheme</b> — static scoping만 쓰는 작은 방언으로 함수가 first-class입니다. DEFINE·LAMBDA로 함수를 만들고, IF·COND·재귀로 흐름을 제어하며, QUOTE로 데이터를 평가하지 않게 합니다. CAR·CDR가 list를 나누고 CONS가 합칩니다.</li>
+  <li><b>EQ? · EQV? · EQUAL?</b> — EQ?는 pointer 비교라 symbol에만 믿을 수 있고, EQV?는 atom 값 비교, EQUAL?은 구조 전체 비교입니다.</li>
+  <li><b>Tail recursion</b> — 재귀 호출이 마지막 연산이면 activation record 하나로 충분하므로 반복으로 바꿀 수 있고, Scheme은 이를 요구합니다. accumulating parameter와 helper 함수로 tail recursive하게 고칠 수 있습니다.</li>
+  <li><b>코드를 만드는 코드</b> — 데이터와 코드의 모양이 같아서 CONS로 식을 만들어 EVAL로 실행할 수 있습니다. Common Lisp은 macro와 reader macro로 이를 더 밀고 나갑니다.</li>
+  <li><b>ML</b> — strongly typed, type inference(기본 숫자 타입은 int), coercion과 overloading 없음, parameter pattern matching, val로 이름 bind, curried 함수와 partial evaluation.</li>
+  <li><b>Haskell</b> — overloading, nonstrict semantics, pure. guard와 list comprehension이 있고, lazy evaluation으로 무한 list를 다룰 수 있지만 semantics가 복잡해지고 느려집니다.</li>
+  <li><b>F#과 imperative 언어</b> — F#은 OCaml 기반의 .NET 언어로 lazy sequence, pipeline, 합성을 제공합니다. C#, Java, Python, Ruby, JavaScript도 lambda expression과 higher-order 함수를 받아들였습니다.</li>
+</ul>
+</section>
+
+</main>
+<script src="assets/ch15.js"></script>
+</body>
+</html>

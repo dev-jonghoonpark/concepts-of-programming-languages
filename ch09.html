@@ -1,0 +1,476 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>9장 · Subprogram — PL Lab</title>
+<link rel="stylesheet" href="assets/style.css">
+<script src="assets/app.js"></script>
+<style>
+  /* 9장 전용: 메모리 표, 활성화 frame 상자, 멈춘 줄 표시 */
+  .widget .seg { flex-wrap: wrap; max-width: 100%; }
+  pre.codev { font-size: 13px; line-height: 1.55; overflow-x: auto; }
+  pre.codev .mark { background: var(--blue-soft); outline: 1px dashed var(--blue); display: inline-block; width: 100%; border-radius: 3px; }
+  table.mem { width: 100%; }
+  table.mem td:first-child { color: var(--ink-3); text-align: left; width: 40%; }
+  table.mem td:last-child { text-align: left; }
+  table.mem tr.chg td { background: var(--yellow-soft); }
+  table.mem td.ptr { color: var(--purple); }
+  tr.cur-row td { background: var(--accent-soft); font-weight: 700; }
+  td.diff { color: var(--blue); }
+  .frames { display: flex; flex-direction: column; gap: 6px; }
+  .frame { border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; background: var(--surface); }
+  .frame .fname { font-family: var(--mono); font-size: 13px; font-weight: 700; margin-bottom: 4px; }
+  .frame.cur { border-style: dashed; }
+  .frame.hit { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
+  .frame.dead { opacity: .55; text-decoration: line-through; }
+  ol.log { margin: 0; padding-left: 20px; font-family: var(--mono); font-size: 13px; }
+  ol.log li { margin: 2px 0; }
+  ol.log li.bad { color: var(--red); font-weight: 400; }
+  .panel.active-panel { border-color: var(--accent); }
+  .cols.coro { grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); }
+  .mode-grid td, .mode-grid th { text-align: left; }
+</style>
+</head>
+<body data-chapter="9">
+<main>
+
+<header class="chapter-head">
+  <p class="eyebrow">Chapter 9 · Subprograms</p>
+  <h1>Subprogram</h1>
+  <p class="lead">subprogram은 프로그램을 이루는 가장 기본적인 벽돌입니다. 이 장에서는 subprogram을 설계할 때 언어가 정해야 하는 것들, 곧 parameter를 넘기는 방식, 지역 변수의 저장 방식, subprogram을 parameter로 넘길 때의 참조 환경, overloading과 generic, 그리고 closure와 coroutine을 차례로 살펴봅니다. 이것들을 실제로 어떻게 구현하는지는 <a href="ch10.html">10장</a>에서 다룹니다.</p>
+  <div class="objectives">
+    <h4>이 장을 마치면</h4>
+    <ul>
+      <li>formal·actual parameter, parameter profile, protocol, keyword·default parameter를 설명할 수 있습니다.</li>
+      <li>in·out·inout mode와 pass-by-value, -result, -value-result, -reference, -name의 동작을 구별하고, aliasing이 있을 때 결과가 어떻게 달라지는지 손으로 계산할 수 있습니다.</li>
+      <li>subprogram을 parameter로 넘길 때 shallow, deep, ad hoc binding이 각각 어떤 환경을 쓰는지 말할 수 있습니다.</li>
+      <li>overloaded subprogram과 generic subprogram(C++ template, Java generic)의 차이를 설명할 수 있습니다.</li>
+      <li>closure가 왜 필요하고 그 변수에 왜 unlimited extent가 필요한지, coroutine이 보통 subprogram과 무엇이 다른지 설명할 수 있습니다.</li>
+    </ul>
+  </div>
+</header>
+
+<section id="intro">
+<h2>1. Subprogram의 기초</h2>
+<p>프로그래밍 언어가 제공하는 추상화는 크게 둘입니다. 계산 과정을 묶는 <span class="term">process abstraction</span>과 데이터를 묶는 <span class="term">data abstraction</span>입니다. data abstraction은 <a href="ch11.html">11장</a>에서 다루고, 이 장은 process abstraction의 대표인 subprogram을 다룹니다. subprogram을 쓰면 같은 명령 묶음을 여러 곳에서 다시 쓸 수 있어 메모리와 코딩 시간을 아끼고, 호출문 하나가 세부 계산을 대신하므로 프로그램의 논리 구조가 잘 드러납니다. 객체 지향 언어의 method도 호출 방식과 class·객체와의 관계만 다를 뿐 parameter와 지역 변수 같은 성질은 같습니다.</p>
+
+<h3>공통 성질</h3>
+<p>coroutine을 뺀 이 장의 subprogram은 다음 세 가지 성질을 가집니다.</p>
+<ul>
+  <li>진입점(entry point)이 하나입니다.</li>
+  <li>호출한 쪽은 호출된 subprogram이 실행되는 동안 멈춥니다. 따라서 한 시점에 실행 중인 subprogram은 하나뿐입니다.</li>
+  <li>subprogram이 끝나면 제어는 항상 호출한 쪽으로 돌아갑니다.</li>
+</ul>
+<p>이 성질을 바꾸면 coroutine(이 장 끝)이나 concurrent unit(<a href="ch13.html">13장</a>)이 됩니다.</p>
+
+<h3>기본 용어</h3>
+<ul>
+  <li><span class="term">subprogram definition</span> — subprogram의 interface와 동작을 기술한 것입니다. <span class="term">subprogram call</span>은 그 subprogram을 실행해 달라는 명시적 요청입니다. 호출되어 실행을 시작했지만 아직 끝나지 않은 subprogram을 <span class="term">active</span>하다고 합니다.</li>
+  <li><span class="term">subprogram header</span> — definition의 첫 부분입니다. 뒤따르는 단위가 어떤 종류의 subprogram인지 밝히고, 이름을 주고, parameter 목록을 적습니다. Python과 Ruby는 <code>def</code>, JavaScript는 <code>function</code>으로 시작하고, C는 <code>void adder(parameters)</code>처럼 반환 type으로 시작합니다.</li>
+  <li><span class="term">parameter profile</span> — formal parameter의 개수, 순서, type입니다. <span class="term">protocol</span>은 parameter profile에 (함수라면) 반환 type을 더한 것입니다. subprogram에 type이 있는 언어에서는 protocol이 곧 그 type입니다.</li>
+  <li><span class="term">subprogram declaration</span> — 몸체 없이 protocol만 적은 것입니다. 정의하기 전에 호출할 수 없는 언어에서 static type checking을 위해 필요하며, C와 C++에서는 <span class="term">prototype</span>이라 부르고 흔히 header 파일에 둡니다.</li>
+</ul>
+<div class="callout tip">
+  <span class="callout-title">Python의 def는 실행되는 문장</span>
+  Python의 <code>def</code>는 실행될 때 이름에 함수 몸체를 묶습니다. 그래서 <code>if</code>의 두 갈래에 같은 이름의 <code>def</code>를 두면, 실제로 실행된 갈래의 함수만 호출할 수 있습니다. 실행되기 전의 <code>def</code>는 호출할 수 없습니다.
+</div>
+
+<h3>Procedure와 function</h3>
+<p>subprogram은 두 부류로 나뉩니다. <span class="term">procedure</span>는 값을 돌려주지 않고 호출문 하나로 실행되므로 사실상 새 <b>문장</b>을 정의하는 셈입니다. procedure가 호출한 쪽에 결과를 남기는 방법은 둘입니다. 양쪽에서 보이는 nonlocal 변수를 바꾸거나, 결과를 돌려줄 수 있는 formal parameter를 바꾸는 것입니다. <span class="term">function</span>은 수학의 함수를 본떠 값을 돌려주고, 식 안에 이름이 나타나는 방식으로 호출되므로 새 <b>연산자</b>를 정의하는 셈입니다. 예를 들어 C++의 <code>float power(float base, float exp)</code>는 거듭제곱 연산자가 없는 언어에 그 연산을 더해 줍니다. 충실한 function은 parameter도 바깥 변수도 바꾸지 않는, 즉 <span class="term">side effect</span>가 없는 함수지만, 대부분 언어의 function에는 side effect가 있습니다. 별도의 procedure를 두는 언어는 Fortran, Ada 같은 오래된 언어 정도이고, 나머지는 값을 돌려주지 않는 function으로 procedure를 대신합니다.</p>
+</section>
+
+<section id="params">
+<h2>2. Parameter: 대응 방식과 기본값</h2>
+<p>subprogram이 처리할 데이터에 접근하는 길은 두 가지입니다. nonlocal 변수에 직접 접근하거나, parameter로 받는 것입니다. parameter로 받으면 subprogram은 넘겨받은 데이터가 무엇이든 같은 계산을 하는 <b>parameter화된 계산</b>이 됩니다. nonlocal 변수에 기대면 다른 데이터로 계산하려 할 때마다 그 변수에 새 값을 넣어야 하고, 필요 없는 곳에서도 그 변수가 보이게 되어 신뢰성이 떨어집니다. 계산 자체를 넘기고 싶을 때는 subprogram 이름을 parameter로 넘길 수도 있습니다(4절).</p>
+<ul>
+  <li><span class="term">formal parameter</span> — header에 적힌 parameter입니다. 보통 호출될 때에야 저장 공간에 묶이므로 dummy variable이라고도 합니다.</li>
+  <li><span class="term">actual parameter</span> — 호출문에 적힌 parameter입니다. argument라고 부르는 저자도 있습니다.</li>
+</ul>
+
+<h3>Positional, keyword, default</h3>
+<p>대부분의 언어는 actual과 formal parameter를 <b>위치</b>로 짝짓습니다. 첫째는 첫째와, 둘째는 둘째와 묶는 <span class="term">positional parameter</span>입니다. 목록이 짧으면 안전하고 효율적이지만, 길어지면 순서를 틀리기 쉽습니다. 이를 막는 방법이 <span class="term">keyword parameter</span>입니다. 호출문에서 actual parameter마다 대응할 formal parameter의 이름을 함께 적으므로 순서를 마음대로 바꿀 수 있습니다. 대신 호출하는 사람이 formal parameter의 이름을 알아야 합니다.</p>
+<pre>sumer(length = my_length, list = my_array, sum = my_sum)    # 모두 keyword
+sumer(my_length, sum = my_sum, list = my_array)              # 위치와 keyword를 섞음</pre>
+<p>Python처럼 둘을 섞을 수 있는 언어에는 제약이 하나 있습니다. keyword parameter가 한 번 나오면 그 뒤는 모두 keyword여야 합니다. keyword 뒤에서는 "몇 번째 자리"가 더 이상 잘 정의되지 않기 때문입니다.</p>
+<p>Python, Ruby, C++, PHP에서는 formal parameter에 <span class="term">default value</span>를 줄 수 있습니다. 호출에서 그 parameter가 빠지면 기본값을 씁니다. Python에서는 빠진 자리 뒤의 인자를 keyword로 지정하면 되므로 쉼표로 자리를 비워 둘 필요가 없습니다. keyword parameter가 없는 C++에서는 위치만으로 대응해야 하므로, 기본값이 있는 parameter를 목록 <b>끝</b>에 몰아 두어야 하고 하나를 빠뜨리면 그 뒤도 모두 기본값을 써야 합니다.</p>
+
+<div class="widget">
+  <div class="widget-title">Actual parameter를 formal parameter에 짝짓기</div>
+  <div class="widget-body">
+    <p class="hint">언어를 고르고 호출문을 직접 고치거나 아래 예를 눌러 보세요. 각 formal parameter가 위치, keyword, 기본값 중 무엇으로 값을 얻었는지, 또는 어떤 규칙을 어겼는지 보여 줍니다. (Python에서는 기본값 없는 parameter를 기본값 있는 parameter 뒤에 둘 수 없으므로 <code>exemptions</code>를 끝에 두었습니다.)</p>
+    <div id="w-args"></div>
+  </div>
+</div>
+
+<h3>개수가 정해지지 않은 parameter</h3>
+<p>기본값이 없는 언어는 보통 actual과 formal parameter의 개수가 같아야 합니다. C, C++, Perl, JavaScript는 이를 요구하지 않으므로 대응이 맞는지는 프로그래머의 책임입니다. 실수하기 쉽지만 <code>printf</code>처럼 몇 개든 출력하는 함수에는 편리합니다. C#은 <code>params</code>를 붙인 formal parameter로 같은 type의 인자를 몇 개든 받습니다. 배열을 넘겨도 되고 식을 나열해도 되며, 나열한 값은 compiler가 배열에 담아 넘깁니다. Ruby는 앞쪽 일반 parameter 뒤에 <code>key =&gt; value</code> 쌍들(익명 hash로 묶여 하나의 formal parameter에 전달되어 keyword parameter를 대신함), 그 뒤에 <code>*</code>가 붙은 <span class="term">array formal parameter</span>를 둘 수 있습니다. 남은 actual parameter는 모두 새 Array 객체의 원소가 됩니다.</p>
+<pre>list = [2, 4, 6, 8]
+def tester(p1, p2, p3, *p4) … end
+tester('first', mon => 72, tue => 68, wed => 59, *list)
+# p1 = 'first', p2 = {mon => 72, tue => 68, wed => 59}, p3 = 2, p4 = [4, 6, 8]</pre>
+
+<div class="quiz" data-answer="2">
+  <p class="quiz-q">Python 함수 <code>def f(a, b, c = 0)</code>에 대해 오류가 나는 호출은 무엇일까요?</p>
+  <ol>
+    <li><code>f(1, c = 5, b = 2)</code></li>
+    <li><code>f(b = 2, a = 1)</code></li>
+    <li><code>f(a = 1, 2)</code></li>
+    <li><code>f(1, 2)</code></li>
+  </ol>
+  <p class="quiz-explain">keyword parameter(<code>a = 1</code>)가 나온 뒤에는 모든 인자가 keyword여야 합니다. 1은 위치 인자 뒤에 keyword를 섞은 올바른 형태이고, 2는 모두 keyword라 순서가 자유로우며 c는 기본값 0을 씁니다. 4도 c가 기본값을 씁니다.</p>
+</div>
+</section>
+
+<section id="locals">
+<h2>3. 설계 문제와 지역 참조 환경</h2>
+<p>subprogram 설계에서 언어가 정해야 하는 것은 다음과 같습니다. 지역 변수를 static으로 할당할지 dynamic으로 할당할지, subprogram 정의를 중첩할 수 있는지, 어떤 parameter passing 방식을 쓰는지, actual parameter의 type을 formal parameter와 비교해 검사하는지, subprogram을 parameter로 넘기고 중첩도 할 수 있다면 넘겨진 subprogram의 참조 환경은 무엇인지, function의 side effect를 허용하는지, function이 어떤 type의 값을 몇 개 돌려줄 수 있는지, overloading과 generic을 지원하는지, 중첩을 허용한다면 closure를 지원하는지입니다. <span class="term">overloaded subprogram</span>은 같은 참조 환경에 같은 이름의 subprogram이 또 있는 것이고, <span class="term">generic subprogram</span>은 호출마다 다른 type의 데이터로 계산할 수 있는 것이며, <span class="term">closure</span>는 중첩된 subprogram과 그 참조 환경을 묶어 프로그램 어디서든 호출할 수 있게 한 것입니다.</p>
+
+<h3>지역 변수: stack-dynamic과 static</h3>
+<p>subprogram 안에서 정의한 변수가 <span class="term">local variable</span>이고, 이것들이 그 subprogram의 지역 참조 환경을 이룹니다. <a href="ch05.html">5장</a>의 용어로 지역 변수는 static일 수도, stack-dynamic일 수도 있습니다.</p>
+<div class="table-scroll">
+<table>
+  <tr><th></th><th>stack-dynamic 지역 변수</th><th>static 지역 변수</th></tr>
+  <tr><td>저장 공간 binding</td><td>subprogram이 실행을 시작할 때 묶이고 끝날 때 풀림</td><td>실행 전에 한 번 묶여 프로그램 내내 유지</td></tr>
+  <tr><td>장점</td><td>유연함. recursion에 반드시 필요함. 비활성 subprogram들과 저장 공간을 나눠 쓸 수 있음</td><td>할당·해제 비용이 없고 직접 접근할 수 있어 조금 빠름. <span class="term">history sensitive</span>한 subprogram을 만들 수 있음</td></tr>
+  <tr><td>단점</td><td>호출마다 할당·초기화·해제 시간. 위치가 실행 중에야 정해지므로 간접 접근. history sensitive할 수 없음</td><td>recursion을 지원하지 못함. 다른 subprogram과 저장 공간을 나눠 쓸 수 없음</td></tr>
+</table>
+</div>
+<p>history sensitive하다는 것은 호출과 호출 사이에 지역 변수 값을 간직한다는 뜻입니다. 직전에 만든 난수를 기억해야 하는 pseudorandom 생성기, coroutine, iterator에 쓰이는 subprogram이 그 예입니다. 대부분의 현대 언어는 지역 변수가 기본적으로 stack-dynamic입니다. C와 C++ 함수에서는 <code>static</code>을 붙인 것만 static입니다.</p>
+<pre>int adder(int list[], int listlen) {
+  static int sum = 0;    /* static: 호출 사이에도 값 유지 */
+  int count;             /* stack-dynamic */
+  for (count = 0; count &lt; listlen; count++)
+    sum += list[count];
+  return sum;
+}</pre>
+<p>C++, Java, C#의 method는 stack-dynamic 지역 변수만 가집니다. Python method 안에서 쓰는 선언은 global 선언뿐입니다. 바깥 변수를 읽기만 하는 것은 선언 없이 되지만, 대입하면 그 이름은 암묵적으로 지역 변수가 되어 바깥 변수는 바뀌지 않습니다.</p>
+
+<h3>중첩 subprogram</h3>
+<p>subprogram 중첩은 ALGOL 60에서 시작되었습니다. 어떤 subprogram 안에서만 필요한 subprogram을 그 안에 숨기고, static scope를 따라 바깥 subprogram의 변수에 구조적으로 접근하게 하려는 것입니다. 오랫동안 ALGOL 68, Pascal, Ada 같은 ALGOL의 직계 후손만 이를 허용했고, C의 후손들은 허용하지 않습니다. 최근에는 JavaScript, Python, Ruby와 대부분의 함수형 언어가 다시 허용합니다.</p>
+
+<div class="quiz" data-answer="1">
+  <p class="quiz-q">모든 지역 변수가 static인 언어에서 할 수 없는 것은 무엇일까요?</p>
+  <ol>
+    <li>호출과 호출 사이에 지역 변수의 값을 간직하기</li>
+    <li>recursion으로 같은 subprogram을 여러 번 동시에 활성화하기</li>
+    <li>지역 변수에 직접 주소로 접근하기</li>
+    <li>subprogram이 값을 돌려주기</li>
+  </ol>
+  <p class="quiz-explain">static 지역 변수는 subprogram마다 한 벌뿐이라, 같은 subprogram의 활성화가 여럿 생기는 recursion에서는 각 활성화가 자기 변수를 가질 수 없습니다. 1과 3은 오히려 static 변수의 장점입니다.</p>
+</div>
+</section>
+
+<section id="passing">
+<h2>4. Parameter passing 방식</h2>
+<p>parameter passing 방식은 parameter를 호출된 subprogram으로, 또는 거기서 되돌려 보내는 방법입니다. 먼저 의미(semantics) 모델을 정하고, 그 모델을 구현하는 방식들을 비교합니다.</p>
+
+<h3>세 가지 semantics model</h3>
+<p>formal parameter는 셋 중 하나의 성격을 가집니다.</p>
+<div class="grid">
+  <div class="card"><h4>in mode</h4><p>actual parameter에서 데이터를 <b>받기만</b> 합니다.</p></div>
+  <div class="card"><h4>out mode</h4><p>actual parameter로 데이터를 <b>보내기만</b> 합니다.</p></div>
+  <div class="card"><h4>inout mode</h4><p>받기도 하고 보내기도 합니다.</p></div>
+</div>
+<p>예를 들어 배열 list1을 list2에 더해 list2를 고치고, 두 배열로 새 배열을 만들어 돌려주는 subprogram이라면 list1은 in, list2는 inout, 새 배열은 out입니다. 데이터를 옮기는 방법도 두 가지 모델이 있습니다. 실제 <b>값을 복사</b>하거나, <b>access path</b>(대개 pointer나 reference)를 넘기는 것입니다.</p>
+
+<h3>다섯 가지 구현 모델</h3>
+<div class="table-scroll">
+<table class="mode-grid">
+  <tr><th>방식</th><th>mode</th><th>호출할 때</th><th>반환할 때</th><th>주의할 점</th></tr>
+  <tr><td><span class="term">pass-by-value</span></td><td>in</td><td>actual의 값으로 formal을 초기화(보통 복사)</td><td>아무것도 하지 않음</td><td>scalar는 빠르지만 큰 배열은 저장 공간과 복사 비용</td></tr>
+  <tr><td><span class="term">pass-by-result</span></td><td>out</td><td>아무 값도 넘기지 않음. formal은 지역 변수처럼 동작</td><td>formal의 값을 actual에 복사(actual은 변수여야 함)</td><td><code>sub(p1, p1)</code> 같은 collision에서 복사 순서가 결과를 정함. actual의 주소를 언제 계산하는지도 문제</td></tr>
+  <tr><td><span class="term">pass-by-value-result</span></td><td>inout</td><td>값을 복사해 들임</td><td>값을 복사해 내보냄</td><td>pass-by-copy라고도 함. 복사 비용과 복사 순서 문제를 그대로 가짐</td></tr>
+  <tr><td><span class="term">pass-by-reference</span></td><td>inout</td><td>access path(주소)를 넘김</td><td>할 일 없음</td><td>복사가 없어 효율적이지만 간접 접근이 느리고, <span class="term">alias</span>가 생기며, 한 방향만 필요할 때도 actual이 실수로 바뀔 수 있음</td></tr>
+  <tr><td><span class="term">pass-by-name</span></td><td>inout</td><td>actual을 계산하는 방법(식 + 환경)을 넘김</td><td>할 일 없음</td><td>formal을 쓸 때마다 actual을 다시 계산. 구현이 복잡하고 비효율적</td></tr>
+</table>
+</div>
+<p>pass-by-value를 access path로 구현할 수도 있지만, 그러려면 값을 쓰기 금지 칸에 두어야 하고 그 parameter를 또 다른 subprogram에 넘기는 경우까지 보호하기가 쉽지 않습니다. 그래서 보통 복사로 구현합니다. pass-by-result도 access path로 구현하기 어려워(호출된 쪽이 actual의 처음 값을 쓰지 못하게 막아야 함) 보통 복사로 구현합니다.</p>
+<p>pass-by-name에서는 actual parameter가 formal parameter의 모든 출현 자리에 글자 그대로 바뀌어 들어간 것처럼 동작합니다. formal parameter는 호출할 때 <b>접근 방법</b>에만 묶이고, 실제 값이나 주소에 묶이는 일은 그 parameter를 대입하거나 참조할 때까지 미뤄집니다. 구현하려면 주소나 값을 계산하는 subprogram과 그 참조 환경을 함께 넘겨야 하는데, 이것이 바로 closure입니다. ALGOL 60에서는 이를 <span class="term">thunk</span>라고 불렀습니다. 널리 쓰이는 언어에는 없지만, compile 시간에 어셈블리 macro와 C++·Java·C# generic의 generic parameter에서 쓰입니다.</p>
+
+<h3>Aliasing이 생기는 경우 (pass-by-reference)</h3>
+<ul>
+  <li>actual parameter끼리 충돌: <code>void fun(int &amp;first, int &amp;second)</code>를 <code>fun(total, total)</code>로 부르면 first와 second가 alias입니다.</li>
+  <li>배열 원소끼리 충돌: <code>fun(list[i], list[j])</code>에서 i == j이면 alias입니다.</li>
+  <li>배열 원소와 배열 전체: <code>fun1(list[i], list)</code>에서 fun1은 같은 원소에 두 경로로 접근할 수 있습니다.</li>
+  <li>formal parameter와 보이는 nonlocal 변수: 전역 <code>global</code>을 <code>sub(global)</code>로 넘기면 sub 안에서 param과 global이 alias입니다.</li>
+</ul>
+<p>pass-by-value-result를 쓰면 이런 alias는 모두 사라집니다. 대신 복사 순서와 주소 계산 시점이라는 다른 문제가 생깁니다. 아래 시뮬레이터에서 직접 확인해 보세요.</p>
+
+<div class="widget">
+  <div class="widget-title">Parameter passing 시뮬레이터</div>
+  <div class="widget-body">
+    <p class="hint">위 줄에서 프로그램을, 둘째 줄에서 parameter passing 방식을 고른 뒤 "다음"으로 한 문장씩 실행합니다. 노란 칸은 방금 바뀐 메모리입니다. reference는 callee frame에 주소(→)가, name은 thunk가 들어갑니다. result와 value-result에서는 복사 순서와 주소 계산 시점을 바꿀 수 있습니다. 아래 표는 같은 설정으로 다섯 방식을 모두 실행한 최종 결과입니다.</p>
+    <div id="w-pass"></div>
+  </div>
+</div>
+
+<div class="callout key">
+  <span class="callout-title">원서 9.5.8의 결론</span>
+  전역 <code>i = 3</code>, <code>list[3] = 5</code>에서 <code>fun(i, list[i])</code>가 <code>i = b</code>를 실행하면, pass-by-reference에서는 a와 i가 alias라 복사해 돌려주는 단계가 없으므로 i는 5로 남습니다. pass-by-value-result에서는 a를 i에 복사해 돌려주면서 i가 다시 3이 됩니다. 두 방식은 aliasing이 없을 때만 같은 결과를 냅니다. 또 둘째 parameter의 주소를 호출할 때 계산해 두었으므로, 중간에 i가 바뀌어도 list[i]를 돌려줄 곳은 list[3]입니다.
+</div>
+
+<div class="quiz" data-answer="3">
+  <p class="quiz-q">C# <code>void Fixer(out int x, out int y) { x = 17; y = 35; }</code>를 <code>f.Fixer(out a, out a)</code>로 호출했습니다. 반환 뒤 a의 값으로 옳은 설명은?</p>
+  <ol>
+    <li>항상 17이다.</li>
+    <li>항상 35이다.</li>
+    <li>x와 y가 alias이므로 마지막 대입인 35다.</li>
+    <li>formal parameter를 actual에 복사하는 순서에 따라 17이나 35가 된다.</li>
+  </ol>
+  <p class="quiz-explain">pass-by-result에서는 반환할 때 x와 y의 값을 각각 a에 복사합니다. x를 먼저 복사하면 나중에 복사한 y의 35가 남고, y를 먼저 복사하면 17이 남습니다. 순서를 구현에 맡기는 언어에서는 구현마다 결과가 다를 수 있습니다.</p>
+</div>
+</section>
+
+<section id="impl">
+<h2>5. 구현, 언어별 방식, type 검사</h2>
+<h3>Run-time stack으로 넘기기</h3>
+<p>현대 언어는 대부분 run-time system이 관리하는 <span class="term">run-time stack</span>으로 parameter를 주고받습니다(자세한 구조는 <a href="ch10.html">10장</a>). pass-by-value는 값을 stack 칸에 복사하고 그 칸이 formal parameter의 저장 공간이 됩니다. pass-by-result는 그 반대로, callee가 stack에 둔 값을 caller가 반환 뒤에 가져갑니다. pass-by-value-result는 둘을 합친 것입니다. pass-by-reference는 가장 간단해서 주소만 stack에 둡니다. 모든 parameter를 reference로 넘기는 Fortran은 literal이면 literal의 주소를, 식이면 식을 계산한 결과 칸의 주소를 넣고, callee가 그것을 바꾸지 못하게 막아야 합니다. callee는 stack에 있는 주소를 거쳐 간접 접근합니다.</p>
+<pre>void sub(int a, int b, int c, int d)       /* 호출: sub(w, x, y, z) */
+  w: value          → stack에 w의 값          (돌려주지 않음)
+  x: result         → stack 칸을 callee가 채움  (반환 때 x로 복사)
+  y: value-result   → y의 값으로 시작          (반환 때 y로 복사)
+  z: reference      → stack에 z의 주소         (callee가 z를 직접 고침)</pre>
+
+<h3>언어별 선택</h3>
+<div class="table-scroll">
+<table>
+  <tr><th>언어</th><th>방식</th></tr>
+  <tr><td>C</td><td>pass-by-value만. pointer를 넘겨 inout 효과를 내며, formal parameter를 pointer to const로 두면 reference의 효율과 value의 단방향 의미를 함께 얻음</td></tr>
+  <tr><td>C++</td><td>value와 reference type(<code>int &amp;p</code>). reference parameter는 암묵적으로 역참조되며 <code>const int &amp;p1</code>처럼 상수로 둘 수도 있음</td></tr>
+  <tr><td>Java</td><td>모두 pass-by-value. 객체는 reference 변수로만 다루므로 객체 parameter는 사실상 reference로 넘어가고, scalar는 method가 바꿀 수 없음</td></tr>
+  <tr><td>C#</td><td>기본은 value. formal과 actual 양쪽에 <code>ref</code>를 붙이면 reference, <code>out</code>은 초깃값이 필요 없는 out mode</td></tr>
+  <tr><td>PHP</td><td>C#과 비슷하지만 actual이나 formal 중 한쪽에 <code>&amp;</code>만 붙여도 reference</td></tr>
+  <tr><td>Swift</td><td>기본은 value(formal을 바꿀 수 없음). <code>inout</code>을 붙이면 reference 의미</td></tr>
+  <tr><td>Perl</td><td>모든 actual이 배열 <code>@_</code>에 들어가고, 그 원소는 actual parameter의 alias</td></tr>
+  <tr><td>Python, Ruby</td><td><span class="term">pass-by-assignment</span>(pass-by-sharing). actual의 객체 reference를 formal에 대입함</td></tr>
+</table>
+</div>
+<p>상수 parameter와 in mode parameter는 같지 않습니다. 상수 parameter는 절대 대입할 수 없지만, Ada를 뺀 흔한 명령형 언어에서는 in mode parameter에 대입할 수 있고 그 변화가 actual에 전해지지 않을 뿐입니다. Ada에서는 그런 대입이 불법입니다.</p>
+<p>pass-by-assignment에서는 모든 값이 객체이고 모든 변수가 객체 reference입니다. <code>x = x + 1</code>은 x가 가리키던 객체를 바꾸지 않고 새 객체를 만들어 x가 그것을 가리키게 하므로, formal parameter에 새 값을 대입해도 caller에는 영향이 없습니다. 하지만 넘겨받은 배열의 원소를 <code>list[3] = 47</code>처럼 바꾸면 caller의 배열이 바뀝니다.</p>
+
+<h3>Type 검사</h3>
+<p>actual과 formal parameter의 type을 검사하지 않으면 작은 오타가 찾기 힘든 오류가 됩니다. 정수 1을 floating-point formal parameter에 넘기면 값은 같아 보여도 표현이 전혀 다르기 때문입니다. Fortran 77과 원래의 C는 검사하지 않았고, 이후 언어는 대부분 검사하지만 Perl, JavaScript, PHP는 하지 않습니다.</p>
+<ul>
+  <li>C89는 두 형식을 허용했습니다. 옛 형식(<code>double sin(x) double x; {…}</code>)은 검사하지 않고, <b>prototype</b> 형식(<code>double sin(double x)</code>)은 검사합니다. prototype이면 <code>sin(count)</code>의 int가 double로 넓혀지는 coercion이 일어나고, 배열처럼 변환할 수 없거나 개수가 틀리면 오류입니다.</li>
+  <li>C99와 C++는 prototype 형식만 허용하지만, <code>int printf(const char* format_string, …);</code>처럼 끝부분을 생략 기호로 두어 검사를 피할 수 있습니다.</li>
+  <li>C#은 <code>ref</code> parameter에 coercion을 허용하지 않습니다. float를 double <code>ref</code> formal에 넘기면 돌려받을 때 float 칸에 double이 넘칠 수 있기 때문입니다.</li>
+  <li>Python과 Ruby는 변수에 type이 없으므로 parameter type 검사라는 개념 자체가 없습니다.</li>
+</ul>
+
+<h3>다차원 배열 parameter</h3>
+<p>separately compile되는 C·C++ 함수는 caller를 보지 못한 채 배열의 storage-mapping function을 만들어야 합니다. 행 우선 배치의 행렬 원소 주소는 <code>address(mat[0,0]) + i × number_of_columns + j</code>이므로, formal parameter에 <b>열 수</b>를 적어야 합니다(<code>void fun(int matrix[][10])</code>). 그러면 열 수가 다른 행렬마다 함수를 새로 써야 합니다. 우회로는 pointer와 크기를 넘겨 <code>*(mat_ptr + (row * num_cols) + col)</code>처럼 직접 계산하는 것인데 읽기 어렵고 실수하기 쉽습니다. Java와 C#의 배열은 객체이고 각자 <code>length</code>(<code>Length</code>)를 가지므로 <code>float sumer(float mat[][])</code>처럼 쓸 수 있고, 행마다 길이가 달라도 됩니다.</p>
+
+<h3>설계 시 고려할 것</h3>
+<p>고려할 것은 효율, 그리고 데이터가 한 방향으로 가는지 양방향으로 가는지입니다. 소프트웨어 공학 원칙으로는 돌려줄 데이터가 없으면 in, 받을 데이터가 없으면 out, 양방향일 때만 inout을 써야 합니다. 하지만 수정하지 않을 큰 배열을 value로 넘기면 통째로 복사해야 하므로 reference로 넘기는 일이 많습니다. Ada 83이 구조형 parameter에 대해 구현자가 두 방식 중 고르게 한 것도, C++의 상수 reference parameter도 이 충돌에 대한 답입니다.</p>
+
+<div class="quiz" data-answer="0">
+  <p class="quiz-q">Java에서 <code>int</code> 변수를 method에 넘겼을 때 method가 caller의 그 변수 값을 바꿀 수 있을까요?</p>
+  <ol>
+    <li>바꿀 수 없다. 모든 parameter는 value로 넘어가고, scalar를 가리키는 reference를 만들 수 없다.</li>
+    <li>바꿀 수 있다. Java는 모든 parameter를 reference로 넘긴다.</li>
+    <li><code>ref</code>를 붙이면 바꿀 수 있다.</li>
+    <li>final로 선언하지 않았다면 바꿀 수 있다.</li>
+  </ol>
+  <p class="quiz-explain">Java의 parameter는 모두 pass-by-value입니다. 객체는 reference가 복사되어 넘어가므로 그 객체의 상태는 바꿀 수 있지만, reference가 scalar를 직접 가리킬 수 없고 pointer도 없어서 scalar는 바꿀 수 없습니다. 그래서 C++의 <code>swap2</code> 같은 함수를 Java로는 쓸 수 없습니다. <code>ref</code>는 C#의 문법입니다.</p>
+</div>
+</section>
+
+<section id="subparams">
+<h2>6. Subprogram을 parameter로 넘기기, 간접 호출</h2>
+<p>수치 적분 subprogram처럼, 적분할 함수를 parameter로 받을 수 있으면 함수마다 새로 짤 필요가 없습니다. 코드만 넘긴다면 pointer 하나면 되지만 두 가지가 복잡합니다.</p>
+<p>첫째는 넘겨받은 subprogram을 호출할 때 parameter type을 검사하는 일입니다. C와 C++에서는 함수 자체가 아니라 함수 pointer를 넘기고, 그 type에 protocol이 포함되므로 완전히 검사할 수 있습니다. 둘째는 중첩 subprogram이 있는 언어에서만 생기는 문제로, 넘겨진 subprogram을 실행할 때 <b>어떤 참조 환경</b>을 쓰느냐입니다.</p>
+<div class="grid">
+  <div class="card"><h4>shallow binding</h4><p>넘겨받은 subprogram을 <b>실제로 호출하는 문장</b>의 환경. 일부 dynamic scope 언어가 씁니다.</p></div>
+  <div class="card"><h4>deep binding</h4><p>넘겨진 subprogram이 <b>정의된 곳</b>의 환경. static scope 언어에 자연스럽습니다.</p></div>
+  <div class="card"><h4>ad hoc binding</h4><p>그 subprogram을 <b>actual parameter로 넘긴 호출문</b>의 환경. 실제로 쓴 언어는 없습니다.</p></div>
+</div>
+
+<div class="widget">
+  <div class="widget-title">sub1 ~ sub4: 세 가지 binding 비교</div>
+  <div class="widget-body">
+    <p class="hint">"다음"으로 실행을 따라가다가 마지막 단계에서 <code>alert(x)</code>가 어느 x를 쓰는지 보세요. 위의 binding 버튼을 바꾸면 같은 단계에서 결과가 바뀝니다.</p>
+    <div id="w-bind"></div>
+  </div>
+</div>
+<p>subprogram을 선언한 subprogram이 직접 그것을 parameter로 넘기는 경우에는 deep binding과 ad hoc binding이 같아집니다. static scope 언어에서 shallow binding이 어색한 이유는, 넘겨받는 쪽(Receiver)이 넘겨지는 subprogram(Sent)의 static 환경 바깥에 있을 수 있어서 Sent가 Receiver의 변수에 접근하는 것이 부자연스럽기 때문입니다.</p>
+
+<h3>간접 호출</h3>
+<p>호출할 subprogram이 실행 중에야 정해지면 pointer나 reference를 거쳐 <b>간접으로</b> 호출합니다. GUI의 event handler와 일이 끝나면 호출한 쪽에 알려 주는 <span class="term">callback</span>이 대표적인 쓰임입니다.</p>
+<pre>float (*pfun)(float, int);          /* float와 int를 받아 float를 돌려주는 함수를 가리킴 */
+int myfun2(int, int);
+int (*pfun2)(int, int) = myfun2;    /* 괄호 없는 함수 이름은 그 함수의 주소 */
+(*pfun2)(first, second);            /* 명시적 역참조 — 합법이지만 불필요 */
+pfun2(first, second);</pre>
+<p>C#은 method pointer를 객체로 만든 <span class="term">delegate</span>를 씁니다. <code>public delegate int Change(int x);</code>로 protocol을 정하고 <code>Change chgfun1 = fun1;</code>처럼 같은 protocol의 method로 instance를 만듭니다. <code>+=</code>로 method를 더 넣으면 넣은 순서대로 모두 호출하는 <span class="term">multicast delegate</span>가 되며, 반환값은 마지막 method의 것만 남습니다. delegate는 .NET의 event 처리와 closure 구현에 쓰입니다. Python과 Ruby, 대부분의 함수형 언어에서는 subprogram이 데이터처럼 변수에 대입되므로 subprogram pointer가 따로 필요 없습니다.</p>
+
+<div class="quiz" data-answer="1">
+  <p class="quiz-q">sub1 ~ sub4 예에서 static scope 언어가 보통 택하는 방식으로 실행하면 <code>alert(x)</code>는 무엇을 출력할까요?</p>
+  <ol>
+    <li>4</li>
+    <li>1</li>
+    <li>3</li>
+    <li>undefined</li>
+  </ol>
+  <p class="quiz-explain">static scope 언어에는 subprogram이 정의된 위치의 환경을 쓰는 deep binding이 자연스럽습니다. sub2는 sub1 안에 정의되었으므로 sub1의 x, 즉 1을 씁니다. 4는 shallow, 3은 ad hoc binding의 결과입니다.</p>
+</div>
+</section>
+
+<section id="functions">
+<h2>7. Function의 설계 문제</h2>
+<ul>
+  <li><b>side effect</b> — <a href="ch05.html">5장</a>과 <a href="ch07.html">7장</a>에서 본 문제 때문에 function의 parameter는 in mode인 것이 좋습니다. Ada의 function은 in mode parameter만 가질 수 있어 parameter를 통한 side effect와 aliasing을 막습니다. 다른 명령형 언어 대부분은 value와 reference를 모두 허용합니다. 변수가 없는 Haskell 같은 순수 함수형 언어의 함수는 side effect를 낼 수 없습니다.</li>
+  <li><b>반환 type</b> — C는 배열과 함수를 뺀 모든 type을 돌려줄 수 있고(둘은 pointer로 대신), C++는 여기에 class도 돌려줄 수 있습니다. Ada, Python, Ruby는 어떤 type이든 돌려줍니다. 다만 Ada에서는 function이 type이 아니어서 function을 돌려줄 수는 없습니다. subprogram을 parameter로 넘기고, 반환하고, 변수에 대입할 수 있으면 <span class="term">first-class object</span>라고 합니다. Python·Ruby의 method와 대부분 함수형 언어의 함수가 그렇습니다. Java와 C#의 method는 type이 아니므로 반환할 수 없습니다.</li>
+  <li><b>반환값 개수</b> — 대부분 하나입니다. Ruby의 <code>return</code>은 식이 없으면 <code>nil</code>, 여러 개면 그 값들의 배열을 돌려줍니다. ML, F#, Python처럼 tuple이 있는 언어는 tuple로 여러 값을 돌려줍니다.</li>
+</ul>
+</section>
+
+<section id="generic">
+<h2>8. Overloaded subprogram과 generic subprogram</h2>
+<h3>Overloading</h3>
+<p><span class="term">overloaded operator</span>는 의미가 여럿인 연산자이고, 피연산자의 type으로 의미가 정해집니다. 마찬가지로 overloaded subprogram은 같은 참조 환경에 같은 이름이 둘 이상 있는 것이며, 각 버전은 parameter의 개수, 순서, type(언어에 따라 반환 type)으로 구별되는 고유한 protocol을 가져야 합니다. 어떤 버전을 부를지는 actual parameter 목록으로 정해집니다. C++, Java, C#의 overloaded 생성자가 가장 흔한 예입니다.</p>
+<p>문제는 coercion입니다. 정확히 맞는 profile이 없는데 coercion으로 맞출 수 있는 후보가 여럿이면 무엇을 골라야 할까요? 언어 설계자가 coercion들에 순위를 매겨야 하는데 이 규칙이 매우 복잡해집니다. 또 C++, Java, C#은 mixed-mode expression을 허용해서 호출 문맥으로 반환 type을 정할 수 없으므로, 반환 type만 다른 overload는 허용하지 않습니다. 기본값이 있는 parameter도 모호함을 만듭니다.</p>
+
+<h3>Polymorphism의 종류</h3>
+<ul>
+  <li><span class="term">ad hoc polymorphism</span> — overloaded subprogram이 주는 다형성입니다. 버전끼리 비슷하게 동작할 필요가 없습니다.</li>
+  <li><span class="term">subtype polymorphism</span> — type T의 변수가 T와 T에서 파생된 type의 객체를 모두 가리킬 수 있는 것으로, 객체 지향 언어가 지원합니다.</li>
+  <li>Python·Ruby의 method는 formal parameter에 type이 없어서, 안에서 쓰는 연산이 정의되어 있기만 하면 어떤 type의 인자에도 동작합니다.</li>
+  <li><span class="term">parametric polymorphism</span> — parameter의 type을 기술하는 type 식에 generic parameter를 쓰는 subprogram입니다. instance마다 다른 type을 받지만 모두 같은 방식으로 동작합니다. 이런 subprogram을 generic subprogram이라 하고, C++, Java 5.0+, C# 2005+, F#은 compile 시간 parametric polymorphism을 제공합니다.</li>
+</ul>
+
+<h3>C++ template function</h3>
+<pre>template &lt;class Type&gt;
+Type max(Type first, Type second) {
+  return first &gt; second ? first : second;
+}</pre>
+<p><code>&gt;</code>가 정의된 어떤 type으로든 instantiate할 수 있습니다. template function은 호출에서 이름이 쓰이거나 <code>&amp;</code>로 주소를 얻을 때 <b>암묵적으로</b> instantiate되고, 필요한 type마다 compile 시간에 코드 한 벌씩이 만들어지며 호출과 subprogram의 binding은 static입니다. macro로도 비슷하게 쓸 수 있지만, 인자에 side effect가 있으면 틀린 결과가 나옵니다.</p>
+
+<h3>Java 5.0 generic method</h3>
+<p>Java의 generic method는 C++와 세 가지가 다릅니다.</p>
+<ol>
+  <li>generic parameter는 class여야 하고 primitive type일 수 없습니다.</li>
+  <li>몇 번 instantiate하든 코드는 한 벌만 만들어집니다. 내부 버전인 <span class="term">raw method</span>는 Object로 동작하고, generic 값을 돌려주는 곳에 compiler가 cast를 끼워 넣습니다.</li>
+  <li>generic parameter로 넘길 수 있는 class의 범위를 제한하는 <span class="term">bound</span>를 둘 수 있습니다. <code>&lt;T extends Comparable&gt;</code>에서 extends는 "Comparable의 subtype", 즉 class라면 상속하고 interface라면 구현한다는 뜻입니다. 제한이 여럿이면 <code>&amp;</code>로 잇습니다.</li>
+</ol>
+<p><code>Collection&lt;?&gt;</code> 같은 <span class="term">wildcard type</span>은 component class가 무엇이든 받는 type입니다. wildcard에도 <code>ArrayList&lt;? extends Shape&gt;</code>처럼 제한을 걸 수 있고, 이를 <span class="term">bounded wildcard type</span>이라 합니다. 그러면 Shape의 어떤 subclass 객체 목록이든 그리는 method를 쓸 수 있습니다.</p>
+<p>C# 2005의 generic method는 Java와 비슷하지만 wildcard가 없고, compiler가 추론할 수 있으면 <code>MyClass.DoIt(17)</code>처럼 type 인자를 생략할 수 있습니다. F#은 type 정보가 없으면 <span class="term">automatic generalization</span>으로 generic type을 추론하지만, <code>+</code> 같은 type 제약 연산이 있으면 int로 정해지고 coercion도 없어서 수치 계산에는 덜 쓸모 있습니다.</p>
+
+<div class="widget">
+  <div class="widget-title">Overload 해석과 generic</div>
+  <div class="widget-body">
+    <p class="hint">탭마다 실험이 하나씩 있습니다. overload 해석에서는 호출을 눌러 후보별 판정을 보고, C++ template에서는 호출을 켜고 끄며 만들어지는 instance 수를 Java와 비교하고, macro에서는 x와 y를 바꿔 보고, wildcard에서는 행을 눌러 어떤 인자가 받아들여지는지 확인합니다.</p>
+    <div id="w-generic"></div>
+  </div>
+</div>
+
+<h3>사용자 정의 overloaded operator</h3>
+<p>Ada, C++, Python, Ruby에서는 사용자가 연산자를 overload할 수 있습니다. Python에서 <code>x + y</code>는 <code>x.__add__(y)</code>로 구현되므로, 복소수 class에 <code>__add__</code> method를 두기만 하면 됩니다. Python은 현재 객체의 reference를 명시적으로 받아야 해서 첫 parameter가 <code>self</code>입니다. C++에서는 <code>Complex operator +(Complex &amp;second)</code>처럼 씁니다.</p>
+
+<div class="quiz" data-answer="2">
+  <p class="quiz-q">Java 5.0 generic method를 서로 다른 generic parameter 세 가지로 호출하면 compiler는 그 method의 코드를 몇 벌 만들까요?</p>
+  <ol>
+    <li>세 벌 — type마다 한 벌</li>
+    <li>네 벌 — type마다 한 벌과 raw method</li>
+    <li>한 벌 — Object로 동작하는 raw method</li>
+    <li>호출 횟수만큼</li>
+  </ol>
+  <p class="quiz-explain">Java는 raw method 한 벌만 만들고, generic 값을 돌려주는 지점에 cast를 넣습니다. type마다 코드를 만드는 것은 C++ template의 방식입니다.</p>
+</div>
+<div class="quiz" data-answer="3">
+  <p class="quiz-q">C++ template function이 instantiate되는 때는 언제일까요?</p>
+  <ol>
+    <li>template을 정의하는 순간 가능한 모든 type에 대해</li>
+    <li>프로그램을 실행하다가 처음 호출될 때</li>
+    <li><code>template</code> 문을 다시 적어 명시적으로 요청할 때만</li>
+    <li>호출에서 이름이 쓰이거나 <code>&amp;</code>로 주소를 얻을 때, compile 시간에</li>
+  </ol>
+  <p class="quiz-explain">원서는 C++ template function이 호출에서 이름이 쓰이거나 주소가 취해질 때 암묵적으로 instantiate된다고 설명합니다. 이는 compile 시간의 일이며, 같은 type의 호출은 같은 instance를 씁니다.</p>
+</div>
+</section>
+
+<section id="closures">
+<h2>9. Closure</h2>
+<p><span class="term">closure</span>는 subprogram과 그것이 정의된 곳의 참조 환경을 묶은 것입니다. 참조 환경이 필요한 이유는 그 subprogram을 프로그램의 아무 곳에서나 부를 수 있기 때문입니다.</p>
+<p>static scope 언어라도 중첩 subprogram이 없으면 closure가 필요 없습니다. 참조 환경이 지역 변수와 전역 변수뿐이라 어디서 부르든 똑같이 접근할 수 있기 때문입니다. 중첩을 허용하면 참조 환경에 바깥 subprogram들의 변수가 더해집니다. subprogram을 바깥 scope가 모두 살아 있는 곳에서만 부를 수 있다면 문제가 없지만, parameter로 넘기거나 변수에 대입할 수 있다면 바깥 subprogram이 <b>이미 끝난 뒤</b>에 불릴 수 있습니다. 그러면 그 변수들은 stack-dynamic이라면 이미 해제되었을 것입니다. 그래서 closure가 참조하는 바깥 변수는 프로그램 전체만큼 사는 <span class="term">unlimited extent</span>를 가져야 하고, 보통 heap에 둡니다.</p>
+<pre>function makeAdder(x) {
+  return function(y) { return x + y; }
+}
+var add10 = makeAdder(10);
+var add5  = makeAdder(5);
+add10(20);   // 30
+add5(20);    // 25</pre>
+<p>익명 함수가 closure이고, 그 안의 x는 makeAdder에 넘어온 parameter에 묶입니다. makeAdder를 두 번 부르면 서로 다른 x에 묶인 closure 두 개가 생기므로, 각 호출에서 만든 x는 makeAdder가 끝난 뒤에도 살아 있어야 합니다. 함수형 언어 대부분, scripting 언어 대부분, 그리고 명령형 언어인 C#이 closure를 지원합니다. C#에서는 중첩 anonymous delegate나 lambda expression(<code>return y =&gt; x + y;</code>)으로 같은 것을 쓰고, 반환 type은 <code>Func&lt;int, int&gt;</code>입니다. Ruby의 block도 정의된 곳에서 보이던 변수를 참조할 수 있으므로 closure입니다.</p>
+
+<div class="widget">
+  <div class="widget-title">Closure가 붙잡은 환경</div>
+  <div class="widget-body">
+    <p class="hint">c1, c2를 만든 뒤 c1()과 c2()를 번갈아 눌러 보세요. 함수가 끝난 뒤에도 각 closure의 환경이 따로 살아 있습니다. 체크 상자를 켜면 환경을 stack-dynamic으로 두었을 때를 흉내 냅니다. 이때는 closure를 호출하면 이미 사라진 변수를 가리키게 됩니다.</p>
+    <div id="w-closure"></div>
+  </div>
+</div>
+
+<div class="quiz" data-answer="0">
+  <p class="quiz-q">makeAdder 예에서 변수 x를 makeAdder의 activation record(stack) 안에만 둘 수 없는 이유는 무엇일까요?</p>
+  <ol>
+    <li>makeAdder가 반환된 뒤에도 add10이 호출되며 x를 쓰기 때문이다.</li>
+    <li>x가 parameter라서 stack에 둘 수 없기 때문이다.</li>
+    <li>JavaScript에는 stack이 없기 때문이다.</li>
+    <li>x의 type을 compile 시간에 알 수 없기 때문이다.</li>
+  </ol>
+  <p class="quiz-explain">closure는 그것을 만든 subprogram이 끝난 뒤에도 불릴 수 있습니다. stack-dynamic 변수는 subprogram이 끝날 때 해제되므로, closure가 참조하는 x는 unlimited extent를 가져야 하고 보통 heap에 둡니다.</p>
+</div>
+</section>
+
+<section id="coroutines">
+<h2>10. Coroutine</h2>
+<p><span class="term">coroutine</span>은 특별한 subprogram입니다. 보통 subprogram은 caller와 callee가 주인과 하인 관계지만, coroutine끼리는 대등합니다. 그래서 coroutine의 제어 방식을 <span class="term">symmetric unit control model</span>이라고 부릅니다.</p>
+<ul>
+  <li>진입점이 여럿이고, coroutine 스스로 이를 제어합니다.</li>
+  <li>활성화와 활성화 사이에 상태를 간직해야 하므로 history sensitive하며 static 지역 변수를 가집니다.</li>
+  <li>두 번째 실행부터는 처음이 아닌 곳에서 시작하는 경우가 많으므로, coroutine을 부르는 것을 call이 아니라 <span class="term">resume</span>이라고 합니다. resume된 coroutine은 지난번에 제어를 넘긴 문장 바로 다음부터 실행합니다.</li>
+  <li>보통 subprogram처럼 한 시점에 실제로 실행되는 coroutine은 하나입니다.</li>
+</ul>
+<p>coroutine은 끝까지 실행하지 않고 일부만 실행한 뒤 다른 coroutine에 제어를 넘기는 경우가 많습니다. 이렇게 번갈아 실행되는 모습은 processor 하나로 여러 프로그램을 돌리는 multiprogramming 운영체제와 비슷해서 <span class="term">quasi-concurrency</span>라고 부르기도 합니다.</p>
+<p>보통은 coroutine이 아닌 <span class="term">master unit</span>이 coroutine들을 만듭니다. 만들어진 coroutine은 초기화 코드를 실행하고 master로 돌아오고, coroutine 가족이 다 만들어지면 master가 그중 하나를 resume합니다. 그 뒤로는 coroutine끼리 서로 resume하다가, 누군가 코드 끝에 닿으면 제어가 그것을 만든 master로 갑니다. 같은 전략을 쓰는 네 명의 카드 게임을 player coroutine 넷으로 흉내 내는 것이 원서의 예입니다. Python의 generator도 coroutine의 한 형태입니다.</p>
+
+<div class="widget">
+  <div class="widget-title">Coroutine resume 따라가기</div>
+  <div class="widget-body">
+    <p class="hint">"다음"이나 "자동 재생"으로 진행합니다. 주황 줄이 지금 실행 중인 줄이고, 파란 점선 줄은 멈춘 coroutine이 다시 시작할 자리(마지막으로 resume한 줄)입니다. 위의 버튼으로 master가 어느 coroutine을 먼저 resume할지 바꾸면 출력 순서와 끝나는 방식이 달라집니다.</p>
+    <div id="w-coro"></div>
+  </div>
+</div>
+
+<div class="quiz" data-answer="1">
+  <p class="quiz-q">coroutine <code>co1</code>이 <code>resume co2</code>를 실행해 멈춘 뒤 다시 resume되면 어디서부터 실행할까요?</p>
+  <ol>
+    <li>co1의 첫 문장부터</li>
+    <li><code>resume co2</code> 바로 다음 문장부터, 지역 변수는 멈출 때의 값 그대로</li>
+    <li><code>resume co2</code> 다음 문장부터, 지역 변수는 다시 초기화된 채로</li>
+    <li>co2가 끝난 뒤 co2의 호출자로</li>
+  </ol>
+  <p class="quiz-explain">coroutine은 history sensitive합니다. 다시 resume되면 지난번에 제어를 넘긴 문장 다음부터 이어 가며, 지역 변수는 지난 활성화가 남긴 값을 가집니다.</p>
+</div>
+</section>
+
+<section id="summary">
+<h2>핵심 정리</h2>
+<ul class="summary">
+  <li><b>기본 성질</b> — subprogram은 진입점이 하나이고, 실행 중에는 caller가 멈추며, 끝나면 caller로 돌아갑니다. header는 종류, 이름, parameter를 적고, parameter profile에 반환 type을 더한 것이 protocol입니다.</li>
+  <li><b>대응 방식</b> — actual parameter는 위치나 keyword로 formal에 대응하고, formal에 기본값을 줄 수 있습니다. keyword가 나온 뒤에는 모두 keyword여야 하고, C++는 기본값 parameter를 끝에 둡니다.</li>
+  <li><b>지역 변수</b> — stack-dynamic이면 recursion을 지원하고, static이면 효율적이며 history sensitive합니다.</li>
+  <li><b>semantics model</b> — in, out, inout mode가 있고, 값을 복사하거나 access path를 넘겨 구현합니다.</li>
+  <li><b>다섯 구현 모델</b> — value(in, 복사), result(out, 반환 때 복사), value-result(inout, 양방향 복사), reference(inout, 주소), name(inout, thunk로 매번 다시 계산). 대부분 run-time stack으로 넘깁니다.</li>
+  <li><b>aliasing</b> — reference는 parameter끼리, 배열 원소끼리, parameter와 nonlocal 사이에 alias를 만듭니다. value-result는 alias를 없애는 대신 복사 순서와 주소 계산 시점에 따라 결과가 달라질 수 있습니다.</li>
+  <li><b>subprogram parameter</b> — 넘겨받은 subprogram의 환경은 shallow(실행하는 호출문), deep(정의된 곳), ad hoc(넘긴 호출문) binding 중 하나로 정해지며, static scope 언어에는 deep binding이 자연스럽습니다. C·C++는 함수 pointer, C#은 delegate를 씁니다.</li>
+  <li><b>overloading과 generic</b> — overload는 protocol로 구별하며 coercion과 기본값이 해석을 어렵게 합니다. C++ template은 type마다 코드를 만들고, Java generic은 raw method 한 벌에 cast를 넣으며 bound와 wildcard로 type을 제한합니다.</li>
+  <li><b>closure</b> — subprogram과 그것이 정의된 참조 환경의 묶음입니다. 바깥 subprogram이 끝난 뒤에도 불릴 수 있으므로 붙잡은 변수는 unlimited extent를 가져야 합니다.</li>
+  <li><b>coroutine</b> — 진입점이 여럿이고 history sensitive한 subprogram으로, 서로 resume하며 번갈아 실행됩니다(quasi-concurrency).</li>
+</ul>
+</section>
+
+</main>
+<script src="assets/ch09.js"></script>
+</body>
+</html>

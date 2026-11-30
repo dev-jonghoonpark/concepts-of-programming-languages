@@ -1,0 +1,430 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>1장 · 프로그래밍 언어 개요 — PL Lab</title>
+<link rel="stylesheet" href="assets/style.css">
+<script src="assets/app.js"></script>
+<style>
+  /* 1장 전용 */
+  .fig-scroll { overflow-x: auto; }
+  .fig-scroll svg, .widget .fig-scroll svg { max-width: none; display: block; margin: 0 auto; }
+  table.matrix { margin: 0; }
+  table.matrix th, table.matrix td { text-align: center; vertical-align: middle; }
+  table.matrix th.rowh { text-align: left; font-weight: 600; background: var(--surface); }
+  table.matrix .pick { cursor: pointer; user-select: none; }
+  table.matrix .pick:hover { color: var(--accent); }
+  table.matrix .sel { background: var(--accent-soft); color: var(--accent); }
+  table.matrix td.dot { font-size: 18px; color: var(--ink-3); }
+  table.matrix td.dot.lit { color: var(--accent); background: var(--accent-soft); font-weight: 800; }
+  .ortho-grid { display: grid; grid-template-columns: auto 1fr 1fr; gap: 6px; max-width: 460px; }
+  .ortho-grid .hd { font-size: 13px; color: var(--ink-3); display: flex; align-items: center; justify-content: center; text-align: center; padding: 4px; }
+  .ortho-grid button { border: 1px solid var(--line); border-radius: 10px; padding: 10px 6px; background: var(--bg); cursor: pointer; font-family: var(--mono); font-size: 13px; min-height: 58px; }
+  .ortho-grid button.legal { background: var(--green-soft); border-color: var(--green); color: var(--green); }
+  .ortho-grid button.illegal { background: var(--red-soft); border-color: var(--red); color: var(--red); }
+  .ortho-grid button.cur { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .trace-table td, .trace-table th { font-family: var(--mono); font-size: 13.5px; }
+  .macro-in { display: grid; grid-template-columns: auto 1fr; gap: 8px 10px; align-items: center; max-width: 520px; }
+  .macro-in input[type="text"] { width: 100%; }
+  .macro-in input[type="number"] { width: 90px; }
+  .meter { display: flex; align-items: center; gap: 8px; font-size: 14px; margin: 4px 0; }
+  .meter .bar { height: 14px; border-radius: 4px; background: var(--accent); min-width: 2px; }
+  .meter .lbl { width: 96px; flex: none; color: var(--ink-2); }
+  .layers { display: grid; gap: 6px; max-width: 560px; margin: 14px auto; font-size: 14px; text-align: center; }
+  .layers .ly { border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; background: var(--surface); }
+  .layers .vms { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; background: var(--blue-soft); border-color: var(--blue); }
+  .layers .vms span { font-family: var(--mono); font-size: 12.5px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--blue); color: var(--blue); background: var(--surface); }
+  .layers .os { background: var(--green-soft); border-color: var(--green); }
+  .layers .hw { background: var(--surface-2); font-family: var(--mono); font-size: 13px; }
+  .meter .num { font-family: var(--mono); font-size: 13px; color: var(--ink-3); white-space: nowrap; }
+</style>
+</head>
+<body data-chapter="1">
+<main>
+
+<header class="chapter-head">
+  <p class="eyebrow">Chapter 1 · Preliminaries</p>
+  <h1>프로그래밍 언어 개요</h1>
+  <p class="lead">이 책은 개별 언어의 문법이 아니라 언어를 이루는 구성 요소 자체를 다룹니다. 이 장에서는 그런 공부가 왜 필요한지 짚은 뒤, 뒤에서 계속 쓰게 될 평가 기준과 언어 설계에 영향을 준 요인, 언어의 구현 방식을 정리합니다.</p>
+  <div class="objectives">
+    <h4>이 장을 마치면</h4>
+    <ul>
+      <li>readability, writability, reliability, cost라는 네 가지 평가 기준과 각 기준에 영향을 주는 언어 특성을 연결할 수 있습니다.</li>
+      <li>von Neumann 구조가 imperative 언어의 모양을 어떻게 결정했는지 fetch-execute cycle로 설명할 수 있습니다.</li>
+      <li>compilation, pure interpretation, hybrid implementation, JIT의 차이와 장단점을 비교할 수 있습니다.</li>
+      <li>언어 설계에서 기준끼리 충돌하는 trade-off의 예를 들 수 있습니다.</li>
+    </ul>
+  </div>
+</header>
+
+<section id="why">
+<h2>1. 언어 개념을 공부하는 이유</h2>
+<p>한두 가지 언어만 잘 다뤄도 프로그램은 짤 수 있습니다. 그런데도 언어의 일반 개념을 공부하는 이유를 책은 여섯 가지로 정리합니다.</p>
+<div class="grid">
+  <div class="card"><h4>표현할 수 있는 생각이 넓어진다</h4><p>사용하는 언어가 쓸 수 있는 제어 구조, 자료 구조, 추상화의 범위를 정합니다. 다른 언어의 기능을 알면 지금 언어에 그 기능이 없어도 흉내 내서 쓸 수 있습니다. 예를 들어 Perl의 associative array를 아는 C 프로그래머는 C로 비슷한 구조를 직접 만들 수 있습니다.</p></div>
+  <div class="card"><h4>적절한 언어를 고를 수 있다</h4><p>아는 언어가 적으면 새 프로젝트에도 익숙한 언어만 고르게 됩니다. 기능을 흉내 내는 것보다 그 기능이 설계에 녹아 있는 언어를 쓰는 편이 더 깔끔하고 안전합니다.</p></div>
+  <div class="card"><h4>새 언어를 빨리 배운다</h4><p>object-oriented 개념을 이해한 사람은 Ruby를 훨씬 쉽게 배웁니다. 모국어 문법을 잘 알면 외국어를 배우기 쉬운 것과 같습니다.</p></div>
+  <div class="card"><h4>구현을 이해하게 된다</h4><p>구현 방식을 알면 언어가 왜 그렇게 설계됐는지 보이고, 어떤 구성이 더 효율적인지도 짐작할 수 있습니다. 자주 호출되는 아주 작은 subprogram이 비효율적일 수 있다는 것이 한 예입니다.</p></div>
+  <div class="card"><h4>이미 아는 언어를 더 잘 쓴다</h4><p>현대 언어는 크고 복잡해서 기능을 다 쓰는 사람은 드뭅니다. 개념을 공부하면 몰랐던 기능을 찾아 쓰게 됩니다.</p></div>
+  <div class="card"><h4>컴퓨팅 전체가 발전한다</h4><p>1960년대 초 ALGOL 60이 Fortran을 대체하지 못한 데에는, 언어를 고르는 사람들이 block structure, recursion, 잘 짜인 제어문의 가치를 이해하지 못한 탓도 있었습니다.</p></div>
+</div>
+</section>
+
+<section id="domains">
+<h2>2. Programming Domain</h2>
+<p>컴퓨터가 쓰이는 분야가 다양한 만큼 언어도 서로 다른 목표를 가지고 만들어졌습니다. 언어를 평가할 때는 그 언어가 어느 분야를 겨냥했는지 함께 봐야 합니다.</p>
+<div class="table-scroll">
+<table>
+  <tr><th style="width:22%">분야</th><th>특징</th><th style="width:24%">대표 언어</th></tr>
+  <tr><td><b>Scientific</b></td><td>단순한 자료 구조(array, matrix)에 floating-point 계산이 많습니다. 경쟁 상대가 assembly였기 때문에 효율이 가장 중요했습니다.</td><td>Fortran, ALGOL 60</td></tr>
+  <tr><td><b>Business</b></td><td>정교한 보고서 출력, 십진수와 문자 데이터의 정확한 기술, decimal 연산이 필요합니다.</td><td>COBOL (1960)</td></tr>
+  <tr><td><b>Artificial Intelligence</b></td><td>숫자 대신 이름(symbol)을 다루는 <span class="term">symbolic computation</span>이 중심이고, array보다 linked list가 편합니다. 실행 중에 코드를 만들어 실행하는 유연성이 필요하기도 합니다.</td><td>Lisp (1959), Prolog, 최근에는 Python</td></tr>
+  <tr><td><b>Web</b></td><td>HTML 같은 markup language부터 Java 같은 범용 언어까지 섞여 쓰입니다. 동적 콘텐츠를 위해 문서 안에 scripting 코드를 넣습니다.</td><td>JavaScript, PHP, Java</td></tr>
+</table>
+</div>
+</section>
+
+<section id="criteria">
+<h2>3. 언어 평가 기준</h2>
+<p>이 책은 언어의 구성 요소를 하나씩 살펴보면서 그것이 소프트웨어 개발과 유지보수에 어떤 영향을 주는지 평가합니다. 그러려면 기준이 필요합니다. 가장 중요한 기준은 <span class="term">readability</span>, <span class="term">writability</span>, <span class="term">reliability</span>, <span class="term">cost</span>입니다. 앞의 세 기준에 영향을 주는 언어 특성을 정리한 것이 아래 표(원서 Table 1.1)입니다. cost는 다른 기준과 관련이 약해서 표에 넣지 않았습니다.</p>
+
+<div class="widget">
+  <div class="widget-title">평가 기준과 언어 특성의 관계</div>
+  <div class="widget-body">
+    <p class="hint">특성 이름(행)을 누르면 그 특성이 어떤 기준에 영향을 주는지, 기준 이름(열)을 누르면 그 기준을 좌우하는 특성이 무엇인지 보여 줍니다. Cost 버튼은 비용의 구성 요소를 보여 줍니다.</p>
+    <div id="w-matrix"></div>
+  </div>
+</div>
+
+<p>표를 보면 패턴이 있습니다. readability에 영향을 주는 특성은 모두 writability에도 영향을 주고, 이 둘에 영향을 주는 특성은 모두 reliability에도 영향을 줍니다. 프로그램을 쓰는 동안에도 이미 쓴 부분을 계속 다시 읽어야 하고, 읽고 쓰기 어려운 프로그램은 틀리기도 쉽기 때문입니다.</p>
+
+<h3>3.1 Readability</h3>
+<p>프로그램을 얼마나 쉽게 읽고 이해할 수 있는가입니다. 1970년 이전에는 코드를 쓰는 일이 개발의 전부처럼 여겨졌고, 언어의 미덕은 효율이었습니다. 1970년대에 software life-cycle 개념이 자리 잡으면서 유지보수가 비용의 큰 부분이라는 것이 드러났고, 유지보수의 난이도를 결정하는 readability가 중요한 기준이 됐습니다. 언어 설계의 초점이 기계에서 사람으로 옮겨 간 전환점입니다.</p>
+
+<h4>Overall simplicity</h4>
+<p>기본 구성 요소가 많은 언어는 배우기 어렵습니다. 큰 언어를 쓰는 사람은 일부만 익히는데, 작성자와 독자가 익힌 부분집합이 다르면 읽기 어려워집니다. 단순성을 해치는 요소가 두 가지 더 있습니다.</p>
+<ul>
+  <li><span class="term">feature multiplicity</span> — 같은 일을 하는 방법이 여러 가지입니다. Java에서 정수 하나를 1 늘리는 방법만 해도 <code>count = count + 1</code>, <code>count += 1</code>, <code>count++</code>, <code>++count</code> 네 가지입니다.</li>
+  <li><span class="term">operator overloading</span> — 연산자 하나가 여러 의미를 가집니다. <code>+</code>를 정수와 실수 덧셈에 같이 쓰는 것은 오히려 언어를 단순하게 하지만, 사용자가 두 배열 사이의 <code>+</code>를 "모든 원소의 합"으로 정의하면 읽는 사람을 혼란에 빠뜨립니다.</li>
+</ul>
+<p>단순함이 지나쳐도 문제입니다. assembly language의 문장은 하나하나가 매우 단순하지만, 복잡한 제어문이 없어 구조가 잘 드러나지 않고 같은 일을 하는 데 문장이 훨씬 많이 필요합니다.</p>
+
+<h4>Orthogonality</h4>
+<p><span class="term">orthogonality</span>(직교성)는 비교적 적은 수의 기본 구성 요소를 비교적 적은 방법으로 조합해서 언어의 제어 구조와 자료 구조를 만들 수 있고, <b>가능한 모든 조합이 합법적이고 의미가 있다</b>는 성질입니다. 직교적인 기능은 어느 문맥에 나타나든 의미가 같습니다. 직교성이 부족하면 규칙에 예외가 생기고, 예외가 많을수록 배우고 읽기 어렵습니다.</p>
+
+<div class="widget">
+  <div class="widget-title">IBM과 VAX의 덧셈 명령어로 보는 orthogonality</div>
+  <div class="widget-body">
+    <p class="hint">두 32비트 정수를 더해 한쪽 피연산자 자리에 저장하는 경우를 생각합니다. 기계를 고르고 칸을 눌러 각 피연산자 조합을 어떤 명령어로 쓸 수 있는지 확인해 보세요.</p>
+    <div class="controls" id="ortho-tabs"></div>
+    <div id="w-ortho"></div>
+  </div>
+</div>
+
+<p>고수준 언어에서도 예를 찾을 수 있습니다. C에는 비직교적인 규칙이 여럿 있습니다.</p>
+<ul>
+  <li>struct는 함수에서 반환할 수 있지만 array는 반환할 수 없습니다.</li>
+  <li>parameter는 값으로 전달되지만 array만은 사실상 참조로 전달됩니다(첨자 없는 array 이름이 첫 원소의 주소로 해석되기 때문).</li>
+  <li><code>a + b</code>에서 <code>a</code>가 <code>float</code>를 가리키는 pointer이면 <code>b</code>는 4가 곱해진 뒤 더해집니다. <code>a</code>의 type이 <code>b</code>의 의미를 바꾸는 <b>문맥 의존</b>입니다.</li>
+</ul>
+<p>반대로 직교성이 지나쳐도 문제가 됩니다. ALGOL 68은 아마 가장 직교적인 언어일 것입니다. 모든 구성 요소에 type이 있고 그 type에 제한이 없으며, 대부분의 구성 요소가 값을 만듭니다. 그래서 조건문이 대입문의 왼쪽에 올 수도 있습니다(결과가 주소이기만 하면). 기본 요소가 많은 언어에서 모든 조합을 허용하면 조합의 수가 폭발합니다. 결국 단순성은 <b>적은 수의 기본 요소</b>와 <b>절제된 직교성</b>에서 나옵니다.</p>
+<div class="callout">
+  <span class="callout-title">functional language의 단순함</span>
+  Lisp 같은 functional language는 계산을 주로 함수를 인자에 적용해서 표현합니다. 함수 호출이라는 구성 요소 하나를 다른 함수 호출과 조합해 모든 것을 할 수 있으니 단순성과 직교성의 좋은 조합이라는 평가가 있습니다. 그런데도 널리 쓰이지 못한 가장 큰 이유는 효율입니다.
+</div>
+
+<h4>Data types</h4>
+<p>자료형과 자료 구조를 정의하는 수단이 충분해야 읽기 쉽습니다. Boolean type이 없던 초기 C에서는 <code>timeout = 1</code>이라고 써야 했지만, Boolean type이 있으면 <code>timeout = true</code>로 뜻이 분명해집니다.</p>
+
+<h4>Syntax design</h4>
+<ul>
+  <li><b>Special word</b> — <code>while</code>, <code>class</code>, <code>for</code> 같은 예약어의 모양, 특히 복합문을 묶는 방법이 중요합니다. C 계열은 모든 묶음을 <code>}</code>로 닫아서 어느 묶음이 끝나는지 알기 어렵습니다. Ada는 <code>end if</code>, <code>end loop</code>처럼 묶음마다 닫는 말이 달라 더 분명합니다. 예약어가 적은 단순함(Java)과 예약어가 많은 readability(Ada)가 충돌하는 지점입니다. Fortran 95처럼 <code>Do</code>, <code>End</code> 같은 special word를 변수 이름으로 쓸 수 있으면 매우 헷갈립니다.</li>
+  <li><b>Form and meaning</b> — 겉모양이 뜻을 드러내야 합니다. C의 <code>static</code>은 함수 안의 변수 정의에 붙으면 "compile time에 만들어진다", 함수 밖에 붙으면 "이 파일에서만 보인다"는 뜻이라 문맥에 따라 의미가 다릅니다. UNIX 명령 <code>grep</code>은 편집기 ed의 <code>g/regular_expression/p</code>에서 왔다는 것을 모르면 이름만으로는 무슨 일을 하는지 알 수 없습니다.</li>
+</ul>
+
+<h3>3.2 Writability</h3>
+<p>정해진 problem domain의 프로그램을 얼마나 쉽게 만들 수 있는가입니다. readability와 마찬가지로 분야를 고려해야 합니다. GUI 프로그램을 만들 때 Visual BASIC과 C의 writability는 크게 다르고, 운영체제를 만들 때도 크게 다릅니다(방향은 반대로).</p>
+<ul>
+  <li><b>Simplicity and orthogonality</b> — 구성 요소가 많으면 모르는 기능을 잘못 쓰거나, 더 나은 기능을 두고 안 쓰게 됩니다. 적은 기본 요소와 일관된 조합 규칙이 낫습니다. 다만 거의 모든 조합이 합법이면 compiler가 엉뚱한 코드를 잡아내지 못합니다.</li>
+  <li><b><span class="term">expressivity</span></b> — APL처럼 강력한 연산자로 적은 코드에 많은 계산을 담거나, C의 <code>count++</code>, Ada의 <code>and then</code>(short-circuit 평가), Java의 <code>for</code>처럼 계산을 간편하게 적을 수 있는 수단을 말합니다.</li>
+</ul>
+
+<h3>3.3 Reliability</h3>
+<p>프로그램이 모든 조건에서 명세대로 동작하면 <span class="term">reliable</span>하다고 합니다.</p>
+<ul>
+  <li><b><span class="term">type checking</span></b> — compiler나 실행 중에 type 오류를 검사하는 것입니다. 오류는 일찍 찾을수록 고치는 비용이 적고, run-time 검사는 비싸므로 compile-time 검사가 바람직합니다. 원래의 C는 함수 호출에서 실인자와 형식 인자의 type을 검사하지 않아서, <code>float</code>을 기대하는 함수에 <code>int</code> 23을 넘기면 아무도 모르게 엉뚱한 값이 계산됐습니다. 지금의 C는 모든 parameter의 type을 검사합니다.</li>
+  <li><b><span class="term">exception handling</span></b> — 실행 중 오류를 가로채 조치한 뒤 계속 실행하는 기능입니다. Ada, C++, Java, C#은 풍부하게 지원하지만 C에는 사실상 없습니다(<a href="ch14.html">14장</a>).</li>
+  <li><b><span class="term">aliasing</span></b> — 서로 다른 두 이름으로 같은 메모리 셀에 접근할 수 있는 것입니다. 한쪽을 바꾸면 다른 쪽도 바뀐다는 것을 늘 기억해야 하므로 위험한 기능으로 여겨집니다. 언어에 따라 aliasing을 크게 제한해 reliability를 높입니다(<a href="ch05.html">5장</a>, <a href="ch09.html">9장</a>).</li>
+  <li><b>readability와 writability</b> — 알고리즘을 자연스럽게 표현할 수 없는 언어에서는 부자연스러운 방법을 쓰게 되고, 그런 방법은 모든 경우에 옳기 어렵습니다.</li>
+</ul>
+
+<h3>3.4 Cost</h3>
+<p>언어의 총비용은 여러 요소의 합입니다.</p>
+<ol>
+  <li><b>교육 비용</b> — 언어의 단순성·직교성, 프로그래머의 경험에 달려 있습니다.</li>
+  <li><b>작성 비용</b> — writability에 달려 있습니다. 고수준 언어가 처음 만들어진 동기가 바로 이 비용을 낮추는 것이었습니다. 좋은 programming environment는 1, 2번 비용을 크게 줄입니다.</li>
+  <li><b>실행 비용</b> — 설계의 영향을 크게 받습니다. run-time type 검사가 많은 언어는 compiler가 아무리 좋아도 빨라지기 어렵습니다. compile 비용과 실행 속도 사이에는 trade-off가 있습니다. <span class="term">optimization</span>을 많이 하면 compile이 느려지는 대신 실행이 빨라지므로, 여러 번 compile하고 한 번 실행하는 실습실에서는 최적화를 줄이고 운영 환경에서는 늘리는 것이 맞습니다.</li>
+  <li><b>낮은 reliability의 비용</b> — 원자력 발전소나 의료용 X선 장비 같은 핵심 시스템이 실패하면 비용이 막대합니다.</li>
+  <li><b>유지보수 비용</b> — 주로 readability에 달려 있습니다. 수명이 긴 대형 시스템에서는 유지보수 비용이 개발 비용의 2~4배에 이른다는 추정도 있습니다.</li>
+</ol>
+<p>이 중 가장 중요한 것은 개발, 유지보수, reliability 비용이고, 이들은 writability와 readability의 함수이므로 결국 이 두 기준이 가장 중요하다는 결론이 나옵니다.</p>
+<p>그 밖에 <span class="term">portability</span>(다른 구현으로 옮기기 쉬운 정도, 표준화 정도에 크게 좌우됨), generality(적용 범위의 넓이), well-definedness(공식 정의 문서의 완전성과 정밀성)도 기준이 될 수 있습니다. 관점에 따라 무게도 다릅니다. 구현자는 구현 난이도를, 사용자는 writability를 먼저, 설계자는 우아함과 보급 가능성을 중시합니다.</p>
+
+<div class="quiz" data-answer="2">
+  <p class="quiz-q">원서 Table 1.1에서 readability에는 영향을 주지 않지만 writability와 reliability에는 영향을 주는 특성은?</p>
+  <ol>
+    <li>Orthogonality</li>
+    <li>Type checking</li>
+    <li>Expressivity</li>
+    <li>Syntax design</li>
+  </ol>
+  <p class="quiz-explain">expressivity는 계산을 간편하게 적는 수단이라 writability에 직접 영향을 주고, 쓰기 쉬우면 틀릴 가능성도 줄어 reliability에 영향을 줍니다. orthogonality와 syntax design은 세 기준 모두에, type checking은 reliability에만 표시됩니다.</p>
+</div>
+
+<div class="quiz" data-answer="1">
+  <p class="quiz-q">"가능한 모든 조합이 합법이고 의미가 있다"는 성질이 지나쳐서 생기는 문제로 원서가 드는 것은?</p>
+  <ol>
+    <li>예외 규칙이 많아져 배우기 어려워진다.</li>
+    <li>조합의 수가 폭발해 불필요하게 복잡해지고, compiler가 엉뚱한 코드를 잡아내지 못한다.</li>
+    <li>pointer가 array를 가리킬 수 없게 된다.</li>
+    <li>실행 속도가 빨라지는 대신 compile이 느려진다.</li>
+  </ol>
+  <p class="quiz-explain">예외 규칙이 많은 것은 직교성이 <em>부족</em>할 때의 문제입니다. ALGOL 68처럼 직교성이 지나치면 조합이 폭발하고, 거의 모든 조합이 합법이라 오류가 compile time에 드러나지 않습니다.</p>
+</div>
+</section>
+
+<section id="influences">
+<h2>4. 언어 설계에 영향을 준 요인</h2>
+<p>평가 기준 말고도 언어 설계에 큰 영향을 준 요인이 두 가지 있습니다. 컴퓨터 구조와 프로그램 설계 방법론입니다.</p>
+
+<h3>4.1 컴퓨터 구조: von Neumann architecture</h3>
+<p>지난 60여 년 동안 인기 있던 언어 대부분은 <span class="term">von Neumann architecture</span>를 중심으로 설계됐고, 이런 언어를 <span class="term">imperative language</span>라고 부릅니다. von Neumann 컴퓨터에서는 데이터와 프로그램이 같은 메모리에 저장되고, 명령어를 실행하는 CPU는 메모리와 떨어져 있습니다. 그래서 명령어와 데이터는 메모리에서 CPU로 옮겨지고(piping), 연산 결과는 다시 메모리로 돌아가야 합니다.</p>
+<p>imperative 언어의 핵심 기능은 이 구조를 그대로 본뜬 것입니다.</p>
+<ul>
+  <li><b>variable</b>은 메모리 셀을 모델링합니다.</li>
+  <li><b>assignment statement</b>는 piping 연산에 해당합니다. 피연산자가 메모리에서 CPU로 가고, 결과가 왼쪽 변수의 메모리 셀로 돌아옵니다.</li>
+  <li><b>iteration</b>이 반복을 구현하는 가장 효율적인 방법입니다. 명령어가 인접한 셀에 저장되어 있어 branch 명령어 하나로 반복할 수 있기 때문입니다. 이 효율 때문에 recursion이 더 자연스러운 경우에도 iteration을 선호하게 됩니다.</li>
+</ul>
+<p>기계어 프로그램은 <span class="term">fetch-execute cycle</span>로 실행됩니다. 다음에 실행할 명령어의 주소는 <span class="term">program counter</span>(PC) register에 있습니다.</p>
+
+<div class="widget">
+  <div class="widget-title">Fetch-execute cycle 한 단계씩</div>
+  <div class="widget-body">
+    <p class="hint">메모리 0~3번에는 명령어가, 5~7번에는 데이터가 같은 메모리에 들어 있습니다. <code>c = a + b</code>를 실행하는 동안 메모리와 CPU 사이를 오가는 전송을 세어 보세요. a, b 값을 바꿀 수 있습니다.</p>
+    <div class="controls">
+      <label>a <input type="number" id="fe-a" value="3" min="-99" max="99"></label>
+      <label>b <input type="number" id="fe-b" value="4" min="-99" max="99"></label>
+    </div>
+    <div id="w-fetch"></div>
+  </div>
+</div>
+
+<p>명령어를 실행하는 속도보다 명령어와 데이터를 CPU로 옮기는 속도가 느린 경우가 많아서, 메모리와 프로세서 사이의 연결 속도가 컴퓨터 전체의 속도를 결정하곤 합니다. 이 연결을 <span class="term">von Neumann bottleneck</span>이라고 하며, 병렬 컴퓨터 연구의 주요 동기가 됐습니다.</p>
+<p>한편 <span class="term">functional</span>(applicative) language는 함수를 인자에 적용하는 것이 계산의 기본 수단이어서 변수, 대입문, iteration 없이 프로그래밍할 수 있습니다. 많은 연구자가 그 장점을 강조했지만, functional 프로그램을 효율적으로 실행하는 non-von Neumann 컴퓨터가 나오기 전에는 imperative 언어를 대체하기 어려울 것으로 봅니다. Fortran의 설계자 John Backus도 이 점을 안타까워했습니다.</p>
+
+<h3>4.2 프로그램 설계 방법론</h3>
+<p>방법론이 바뀔 때마다 그것을 지원하는 새 언어 구성 요소가 생겼습니다.</p>
+<div class="table-scroll">
+<table>
+  <tr><th style="width:22%">시기</th><th>변화</th><th style="width:30%">언어에 요구된 것</th></tr>
+  <tr><td>1960년대 말~1970년대 초</td><td>하드웨어는 싸지고 프로그래머 비용은 오르면서 비용의 중심이 소프트웨어로 이동. structured programming 운동, <b>top-down design</b>과 <b>stepwise refinement</b></td><td>불완전한 type checking과 부족한 제어문(goto 남용)을 고칠 것</td></tr>
+  <tr><td>1970년대 말</td><td>procedure 중심에서 <b>data 중심</b> 설계로. abstract data type으로 문제를 풂</td><td>data abstraction 지원. 최초의 (제한적) 지원은 SIMULA 67 (<a href="ch11.html">11장</a>)</td></tr>
+  <tr><td>1980년대 초</td><td><b>object-oriented design</b>: data abstraction에 inheritance와 dynamic method binding을 더함</td><td>Smalltalk에서 시작해 Java, C++, C# 등으로 (<a href="ch12.html">12장</a>)</td></tr>
+  <tr><td>최근</td><td>procedure 중심 연구 중 특히 concurrency</td><td>concurrent 단위를 만들고 제어하는 기능. Java, C# (<a href="ch13.html">13장</a>)</td></tr>
+</table>
+</div>
+
+<div class="quiz" data-answer="3">
+  <p class="quiz-q">von Neumann 구조에서 imperative 언어가 recursion보다 iteration을 선호하게 된 이유로 가장 적절한 것은?</p>
+  <ol>
+    <li>recursion은 type checking을 할 수 없기 때문이다.</li>
+    <li>CPU가 메모리와 분리되어 있어 recursion을 실행할 수 없기 때문이다.</li>
+    <li>데이터와 프로그램이 다른 메모리에 저장되기 때문이다.</li>
+    <li>명령어가 인접한 메모리 셀에 있어 branch 명령어 하나로 반복할 수 있어서 빠르기 때문이다.</li>
+  </ol>
+  <p class="quiz-explain">von Neumann 구조에서는 명령어가 메모리에 연속으로 놓이므로 코드 구간을 반복하려면 branch 하나면 됩니다. 이 효율이 iteration을 선호하게 만들었습니다. 데이터와 프로그램은 <em>같은</em> 메모리에 저장됩니다.</p>
+</div>
+</section>
+
+<section id="categories">
+<h2>5. 언어의 범주</h2>
+<p>언어를 흔히 imperative, functional, logic, object-oriented 네 범주로 나누지만, 이 책은 object-oriented를 따로 떼지 않습니다. 널리 쓰이는 object-oriented 언어는 imperative 언어에서 자라났고, 그렇게 확장하는 데 필요한 변화가 크지 않기 때문입니다. C와 Java의 식, 대입문, 제어문은 거의 같습니다. scripting language(Perl, JavaScript, Ruby 등)도 설계보다는 구현 방식(부분 또는 완전 interpretation)으로 묶인 것이고, 모든 면에서 imperative 언어입니다.</p>
+<ul>
+  <li><b>Imperative</b> — 알고리즘을 자세히 적고 실행 순서도 정확히 지정합니다. 변수의 값을 바꿔 가며 계산합니다.</li>
+  <li><b>Functional</b> — 함수를 인자에 적용해서 계산합니다. 대입이나 반복 대신 함수 합성과 recursion을 씁니다.</li>
+  <li><b>Logic</b> — <span class="term">rule-based language</span>의 한 예입니다. 규칙을 순서 없이 적어 두면, 언어 구현이 규칙을 어떤 순서로 쓸지 스스로 정해 원하는 결과를 만듭니다. 대표가 Prolog입니다(<a href="ch16.html">16장</a>).</li>
+  <li><b>Markup/programming hybrid</b> — HTML 같은 markup language는 programming language가 아니지만, JSTL이나 XSLT처럼 HTML·XML을 확장해 프로그래밍 기능을 넣은 언어가 생겼습니다. 완전한 언어와 비교할 수는 없어서 <a href="ch02.html">2장</a> 이후로는 다루지 않습니다.</li>
+</ul>
+
+<div class="widget">
+  <div class="widget-title">같은 계산, 세 가지 방식</div>
+  <div class="widget-body">
+    <p class="hint">정수 리스트의 합을 세 범주의 언어로 구합니다. 리스트를 바꾸고 방식을 고른 뒤 단계별로 실행해 보세요. imperative는 변수의 상태가, functional은 식이, logic은 증명할 목표(goal)가 변해 갑니다.</p>
+    <div class="controls">
+      <label>리스트 <input type="text" id="cat-list" value="3, 1, 4" size="14"></label>
+      <span id="cat-tabs"></span>
+    </div>
+    <div id="w-cat"></div>
+  </div>
+</div>
+
+<div class="quiz" data-answer="0">
+  <p class="quiz-q">원서가 scripting language를 별도 범주로 보지 않는 이유는?</p>
+  <ol>
+    <li>공통된 언어 설계보다는 interpretation이라는 구현 방식으로 묶인 것이고, 설계로 보면 imperative 언어이기 때문이다.</li>
+    <li>scripting language는 programming language가 아니기 때문이다.</li>
+    <li>scripting language는 모두 functional language이기 때문이다.</li>
+    <li>scripting language는 Web에서만 쓰이기 때문이다.</li>
+  </ol>
+  <p class="quiz-explain">Perl, JavaScript, Ruby 같은 언어는 부분 또는 완전 interpretation으로 구현된다는 공통점이 있을 뿐, 언어 설계는 imperative 언어와 다르지 않습니다. object-oriented 언어를 따로 떼지 않는 것도 비슷한 이유입니다.</p>
+</div>
+</section>
+
+<section id="tradeoffs">
+<h2>6. 언어 설계의 trade-off</h2>
+<p>앞의 평가 기준은 설계의 틀이 되지만, 그 틀은 스스로 모순됩니다. Hoare는 중요하면서도 서로 충돌하는 기준이 너무 많아서, 그것들을 조정하는 일 자체가 큰 공학적 과제라고 했습니다.</p>
+<div class="table-scroll">
+<table>
+  <tr><th style="width:24%">충돌하는 기준</th><th>예</th><th style="width:22%">선택</th></tr>
+  <tr><td>reliability ↔ 실행 비용</td><td>Java는 모든 array 원소 참조의 index 범위를 검사하도록 정의되어 있어, array 참조가 많은 프로그램은 실행 비용이 크게 늘어납니다. C는 검사하지 않으므로 같은 의미의 프로그램이 더 빠르게 돕니다.</td><td>Java는 효율을 내주고 reliability를 얻음</td></tr>
+  <tr><td>writability ↔ readability</td><td>APL은 array 연산자가 매우 많아 새 기호를 잔뜩 도입했고, 긴 식 하나에 여러 연산자를 쓸 수 있습니다. 적은 코드로 많은 계산을 하지만 읽기는 매우 어렵습니다. 네 줄짜리 APL 프로그램을 이해하는 데 네 시간이 걸렸다는 일화도 있습니다.</td><td>APL은 readability를 내주고 writability를 얻음</td></tr>
+  <tr><td>writability ↔ reliability</td><td>C++의 pointer는 다양하게 조작할 수 있어 유연하지만 reliability 문제를 일으킬 수 있습니다.</td><td>Java는 pointer를 빼 버림</td></tr>
+</table>
+</div>
+
+<div class="quiz" data-answer="1">
+  <p class="quiz-q">Java가 모든 array 참조의 index 범위를 검사하도록 한 것은 어떤 trade-off인가?</p>
+  <ol>
+    <li>readability를 높이고 writability를 낮췄다.</li>
+    <li>reliability를 높이고 실행 효율을 낮췄다.</li>
+    <li>writability를 높이고 reliability를 낮췄다.</li>
+    <li>portability를 높이고 readability를 낮췄다.</li>
+  </ol>
+  <p class="quiz-explain">범위 검사는 잘못된 index 접근을 막아 reliability를 높이지만, 참조할 때마다 검사 비용이 들어 실행이 느려집니다. C는 반대 선택을 했습니다.</p>
+</div>
+</section>
+
+<section id="implementation">
+<h2>7. 구현 방법</h2>
+<p>프로세서는 산술·논리 연산 같은 기본 연산, 즉 <span class="term">machine instruction</span>을 회로로 구현한 것이고, 그 명령어 집합이 컴퓨터의 <span class="term">machine language</span>입니다. 고수준 언어를 하드웨어로 직접 만드는 것도 이론상 가능하지만 복잡하고 비싸며 다른 언어에 쓰기 어렵습니다. 그래서 하드웨어는 낮은 수준의 언어를 제공하고, 그 위에 운영체제와 언어 구현 시스템이 층을 이룹니다.</p>
+<p>이 층들은 사용자에게 더 높은 수준의 인터페이스를 주는 <span class="term">virtual computer</span>로 볼 수 있습니다. 예를 들어 운영체제와 C compiler는 함께 "가상의 C 컴퓨터"를 제공합니다.</p>
+<div class="layers">
+  <div class="ly user">사용자 프로그램</div>
+  <div class="ly vms"><span>virtual C computer</span><span>virtual Java computer</span><span>virtual Python computer</span><span>…</span></div>
+  <div class="ly os">운영체제 (command interpreter, 입출력, 파일 관리 …)</div>
+  <div class="ly hw">machine language · bare machine</div>
+</div>
+<p>1950년대 후반의 첫 고수준 언어 구현 시스템은 당시 가장 복잡한 소프트웨어 중 하나였습니다. 1960년대에 구현 과정을 이해하고 형식화하려는 연구가 활발했는데, 가장 크게 성공한 분야가 syntax analysis입니다. 이미 잘 알려진 automata 이론과 formal language 이론을 적용할 수 있었기 때문입니다.</p>
+
+<h3>7.1 Compilation</h3>
+<p>프로그램을 machine language로 번역해 두고 그것을 컴퓨터에서 직접 실행하는 방식입니다. 번역이 끝나면 실행이 매우 빠릅니다. C, COBOL, C++ 같은 언어의 실무 구현은 대부분 <span class="term">compiler</span>입니다. compiler가 번역하는 언어를 <span class="term">source language</span>라고 합니다.</p>
+<div class="table-scroll">
+<table>
+  <tr><th style="width:28%">단계</th><th>하는 일</th></tr>
+  <tr><td><b>Lexical analyzer</b></td><td>소스의 문자를 identifier, special word, 연산자, 구두점 같은 lexical unit으로 묶습니다. 주석은 버립니다.</td></tr>
+  <tr><td><b>Syntax analyzer</b></td><td>lexical unit으로 프로그램의 문법 구조를 나타내는 <span class="term">parse tree</span>를 만듭니다. 실제 tree를 만들지 않고 필요한 정보만 바로 쓰기도 합니다(<a href="ch03.html">3장</a>, <a href="ch04.html">4장</a>).</td></tr>
+  <tr><td><b>Intermediate code generator</b> (+ semantic analyzer)</td><td>소스와 machine language 사이 수준의 중간 언어로 바꿉니다. 그 일부인 semantic analyzer는 type 오류처럼 syntax analysis로 찾기 어려운 오류를 검사합니다.</td></tr>
+  <tr><td><b>Optimization</b> (선택)</td><td>프로그램을 더 작게 또는 더 빠르게 고칩니다. 기계어 수준에서는 어려운 최적화가 많아 대부분 중간 코드에서 합니다.</td></tr>
+  <tr><td><b>Code generator</b></td><td>최적화된 중간 코드를 같은 의미의 machine language 프로그램으로 번역합니다.</td></tr>
+  <tr><td><b>Symbol table</b></td><td>compile 과정의 데이터베이스입니다. 사용자가 정의한 이름의 type과 attribute를 lexical·syntax analyzer가 넣고, semantic analyzer와 code generator가 꺼내 씁니다.</td></tr>
+</table>
+</div>
+<p>만들어진 machine code는 거의 항상 운영체제의 입출력 프로그램 같은 다른 코드와 함께 실행됩니다. 사용자 프로그램 안의 시스템 프로그램 호출에 그 진입점 주소를 채워 연결하는 것이 <span class="term">linking</span>이고, 이를 하는 프로그램이 <span class="term">linker</span>입니다. 사용자 코드와 시스템 코드를 합친 결과를 <span class="term">load module</span> 또는 executable image라고 합니다. linker는 library에 있는, 미리 compile된 다른 프로그램도 연결합니다.</p>
+
+<h3>7.2 Pure interpretation</h3>
+<p>compilation의 정반대 끝입니다. <span class="term">interpreter</span>라는 프로그램이 번역 없이 소스 프로그램을 해석합니다. interpreter는 기계어 명령어 대신 고수준 언어의 문장을 fetch-execute하는 기계를 소프트웨어로 흉내 낸 것, 즉 그 언어의 virtual machine입니다.</p>
+<ul>
+  <li><b>장점</b> — 모든 run-time 오류 메시지가 소스 단위를 가리킬 수 있어 source-level debugging이 쉽습니다. array index가 범위를 벗어나면 소스의 몇 번째 줄, 어느 array인지 바로 알려 줄 수 있습니다.</li>
+  <li><b>단점</b> — compile된 시스템보다 <b>10~100배 느립니다</b>. 고수준 문장은 기계어 명령어보다 훨씬 복잡해 decode하는 데 시간이 걸리는데, 같은 문장을 몇 번 실행하든 <b>매번 decode</b>해야 합니다. 그래서 pure interpreter의 병목은 프로세서–메모리 연결이 아니라 문장 decoding입니다. 또 실행 중에도 symbol table이 있어야 하고 소스를 수정하기 쉬운 형태로 보관해서 공간도 더 듭니다.</li>
+</ul>
+<p>1960년대의 단순한 초기 언어(APL, SNOBOL, Lisp)는 pure interpretation이었지만 1980년대에는 거의 쓰이지 않았습니다. 그러다 JavaScript, PHP 같은 Web scripting 언어로 크게 되살아났습니다.</p>
+
+<h3>7.3 Hybrid implementation과 JIT</h3>
+<p><span class="term">hybrid implementation system</span>은 고수준 프로그램을 해석하기 쉽게 설계된 중간 언어로 번역한 뒤, 그 중간 코드를 machine code로 바꾸지 않고 interpret합니다. 소스 문장을 한 번만 decode하므로 pure interpretation보다 빠릅니다.</p>
+<ul>
+  <li><b>Perl</b> — 해석 전에 오류를 찾고 interpreter를 단순하게 하려고 부분적으로 compile합니다.</li>
+  <li><b>초기 Java</b> — 중간 형태인 <span class="term">byte code</span>는 byte code interpreter와 run-time system이 있는 어떤 기계로도 옮겨 실행할 수 있습니다. 이 둘을 합쳐 <span class="term">Java Virtual Machine</span>(JVM)이라고 합니다.</li>
+</ul>
+<p><span class="term">Just-in-Time</span>(JIT) 구현 시스템은 처음에 프로그램을 중간 언어로 번역하고, 실행 중 method가 호출될 때 그 method의 중간 코드를 machine code로 compile합니다. 이 machine code는 다음 호출을 위해 보관됩니다. 지금 Java 프로그램에 널리 쓰이고, .NET 언어는 모두 JIT로 구현됩니다. 한 언어에 interpreter와 compiler를 함께 제공해서, 개발과 디버깅은 interpreter로 하고 안정된 뒤에 compile해 속도를 높이기도 합니다.</p>
+
+<div class="widget">
+  <div class="widget-title">네 가지 구현 방식 비교</div>
+  <div class="widget-body">
+    <p class="hint">방식을 골라 흐름을 보고, 3개의 문장으로 된 loop 본문을 N번 실행한다고 할 때 각 방식이 하는 일을 비교해 보세요.</p>
+    <div class="controls" id="impl-tabs"></div>
+    <div id="w-impl"></div>
+  </div>
+</div>
+
+<div class="quiz" data-answer="2">
+  <p class="quiz-q">pure interpreter의 실행 속도를 제한하는 주된 병목은?</p>
+  <ol>
+    <li>메모리와 프로세서 사이의 연결(von Neumann bottleneck)</li>
+    <li>linker가 시스템 프로그램을 연결하는 시간</li>
+    <li>고수준 문장을 실행할 때마다 다시 decode하는 일</li>
+    <li>code generator의 register 할당</li>
+  </ol>
+  <p class="quiz-explain">고수준 문장은 기계어 명령어보다 훨씬 복잡하고, pure interpreter는 같은 문장도 실행할 때마다 decode합니다. 원서는 그래서 pure interpreter의 병목이 프로세서–메모리 연결이 아니라 statement decoding이라고 말합니다.</p>
+</div>
+
+<div class="quiz" data-answer="3">
+  <p class="quiz-q">JIT 구현 시스템에 대한 설명으로 옳은 것은?</p>
+  <ol>
+    <li>프로그램 전체를 실행 전에 machine code로 compile하고 중간 언어는 쓰지 않는다.</li>
+    <li>중간 코드를 실행할 때마다 interpret하고 machine code는 만들지 않는다.</li>
+    <li>소스 문장을 실행할 때마다 machine code로 다시 compile한다.</li>
+    <li>먼저 중간 언어로 번역하고, method가 호출될 때 machine code로 compile해 이후 호출에 재사용한다.</li>
+  </ol>
+  <p class="quiz-explain">JIT는 중간 언어로 번역한 뒤 method 단위로 호출 시점에 machine code를 만들고, 그 결과를 보관해 다음 호출부터는 바로 실행합니다. 2번은 hybrid 방식의 설명입니다.</p>
+</div>
+
+<h3>7.4 Preprocessor</h3>
+<p><span class="term">preprocessor</span>는 compile 직전에 프로그램을 처리하는 프로그램으로, 본질적으로 macro expander입니다. C의 <code>#include "myLib.h"</code>는 그 자리에 파일 내용을 복사하고, <code>#define</code>은 식을 나타내는 기호를 정의합니다.</p>
+<pre>#define max(A, B) ((A) &gt; (B) ? (A) : (B))</pre>
+<p>macro는 함수 호출이 아니라 <b>글자 치환</b>입니다. 인자가 두 번 나타나므로, 인자에 <code>z++</code> 같은 부수 효과(side effect)가 있으면 두 번 실행될 수 있습니다.</p>
+
+<div class="widget">
+  <div class="widget-title">max macro를 펼쳐 보기</div>
+  <div class="widget-body">
+    <p class="hint">A, B 자리에 <code>y</code>, <code>z</code>, 숫자, 사칙연산, 괄호, <code>++</code>를 써서 식을 넣어 보세요. macro로 펼친 결과와, 같은 일을 함수로 했을 때의 결과를 비교합니다. (y, z는 double로 가정)</p>
+    <div class="controls" id="macro-presets"></div>
+    <div class="macro-in">
+      <label for="m-a">A</label><input type="text" id="m-a" value="2 * y">
+      <label for="m-b">B</label><input type="text" id="m-b" value="z / 1.73">
+      <span class="small muted">초기값</span>
+      <span class="controls" style="margin:0"><label>y <input type="number" id="m-y" value="3"></label><label>z <input type="number" id="m-z" value="5"></label></span>
+    </div>
+    <div id="w-macro" style="margin-top:12px"></div>
+  </div>
+</div>
+</section>
+
+<section id="environments">
+<h2>8. Programming environment</h2>
+<p><span class="term">programming environment</span>는 소프트웨어 개발에 쓰는 도구의 모음입니다. 파일 시스템, 편집기, linker, compiler만 있을 수도 있고, 하나의 인터페이스로 묶인 통합 도구 모음일 수도 있습니다. 후자는 개발과 유지보수를 크게 돕기 때문에, 시스템의 개발 역량을 볼 때 언어만 볼 것이 아닙니다.</p>
+<div class="grid">
+  <div class="card"><h4>UNIX</h4><p>1970년대 중반에 배포된 오래된 환경으로 다양한 도구를 제공합니다. 도구 간 일관된 인터페이스가 없던 것이 약점이었지만 지금은 CDE, GNOME, KDE 같은 GUI 위에서 쓰입니다.</p></div>
+  <div class="card"><h4>Borland JBuilder</h4><p>Java 개발용 compiler, 편집기, debugger, 파일 시스템을 그래픽 인터페이스로 통합했습니다.</p></div>
+  <div class="card"><h4>Microsoft Visual Studio .NET</h4><p>C#, Visual Basic.NET, JScript, F#, C++/CLI 다섯 .NET 언어를 지원하는 대규모 도구 모음입니다.</p></div>
+  <div class="card"><h4>NetBeans</h4><p>주로 Java에 쓰이고 JavaScript, Ruby, PHP도 지원합니다. Visual Studio와 함께 응용 프로그램 코드의 공통 부분까지 제공하는 framework이기도 합니다.</p></div>
+</div>
+</section>
+
+<section id="summary">
+<h2>핵심 정리</h2>
+<ul class="summary">
+  <li><b>공부하는 이유</b> — 표현력이 넓어지고, 언어를 잘 고르고, 새 언어를 빨리 배우고, 구현을 이해하고, 아는 언어를 더 잘 쓰게 되며, 컴퓨팅 전체의 발전에도 도움이 됩니다.</li>
+  <li><b>평가 기준</b> — readability, writability, reliability, cost. simplicity·orthogonality·data types·syntax design은 세 기준 모두에, expressivity는 writability와 reliability에, type checking·exception handling·restricted aliasing은 reliability에 영향을 줍니다. 비용 면에서는 결국 readability와 writability가 가장 중요합니다.</li>
+  <li><b>Orthogonality</b> — 적은 기본 요소를 제한 없이 조합할 수 있는 성질. 부족하면 예외 규칙이 늘고, 지나치면(ALGOL 68) 조합이 폭발합니다.</li>
+  <li><b>설계에 영향을 준 요인</b> — von Neumann 구조가 variable, assignment, iteration이라는 imperative 언어의 핵심을 만들었고, 방법론의 변화(structured → data-oriented → object-oriented)가 새 구성 요소를 낳았습니다.</li>
+  <li><b>범주</b> — imperative, functional, logic, markup/programming hybrid. object-oriented와 scripting 언어는 imperative의 연장으로 봅니다.</li>
+  <li><b>Trade-off</b> — reliability와 실행 비용(Java의 index 검사), writability와 readability(APL), writability와 reliability(C++ pointer)는 서로 충돌합니다.</li>
+  <li><b>구현 방식</b> — compilation은 실행이 빠르고, pure interpretation은 debugging이 쉽지만 10~100배 느리며, hybrid는 중간 코드를 interpret하고, JIT는 호출된 method를 machine code로 바꿔 보관합니다. compiled 시스템의 속도는 von Neumann bottleneck이, pure interpreter의 속도는 statement decoding이 제한합니다.</li>
+</ul>
+</section>
+
+</main>
+<script src="assets/ch01.js"></script>
+</body>
+</html>

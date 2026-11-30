@@ -1,0 +1,502 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>11장 · Abstract Data Type과 Encapsulation — PL Lab</title>
+<link rel="stylesheet" href="assets/style.css">
+<script src="assets/app.js"></script>
+<style>
+  /* 11장 전용 */
+  .codebox { background: var(--code-bg); border: 1px solid var(--line); border-radius: 10px; padding: 10px 0; overflow-x: auto; font-family: var(--mono); font-size: 13.5px; line-height: 1.6; }
+  .codebox .ln { display: block; white-space: pre; padding: 0 14px; border-left: 3px solid transparent; }
+  .codebox .ln.on { background: var(--accent-soft); border-left-color: var(--accent); }
+  .codebox .ln.dim { opacity: .55; }
+  .log { font-family: var(--mono); font-size: 13.5px; line-height: 1.55; max-height: 260px; overflow-y: auto; }
+  .log div { padding: 3px 8px; border-radius: 6px; margin: 2px 0; background: var(--surface); border: 1px solid var(--line); }
+  .log div.ok-line { border-left: 4px solid var(--green); }
+  .log div.bad-line { border-left: 4px solid var(--red); }
+  .log div.warn-line { border-left: 4px solid var(--yellow); }
+  .log .res { color: var(--ink-3); }
+  .cells { display: flex; flex-wrap: wrap; gap: 0; margin: 6px 0; }
+  .cell { width: 40px; text-align: center; font-family: var(--mono); font-size: 13px; }
+  .cell .v { height: 32px; line-height: 30px; border: 1px solid var(--line); margin-right: -1px; background: var(--surface); }
+  .cell .v.used { background: var(--blue-soft); }
+  .cell .v.junk { background: var(--red-soft); color: var(--red); }
+  .cell .i { font-size: 11px; color: var(--ink-3); }
+  .cell .p { font-size: 11px; color: var(--accent); font-weight: 700; min-height: 16px; }
+  .nodes { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; font-family: var(--mono); font-size: 13px; margin: 6px 0; }
+  .nodes .nd { border: 1px solid var(--blue); background: var(--blue-soft); border-radius: 6px; padding: 2px 8px; }
+  .nodes .ar { color: var(--ink-3); }
+  .private-box { border: 2px dashed var(--red); border-radius: 10px; padding: 8px 12px; position: relative; }
+  .private-box.open { border-color: var(--yellow); }
+  .private-box .tag { font-size: 11px; font-weight: 800; color: var(--red); letter-spacing: .05em; }
+  .private-box.open .tag { color: var(--yellow); }
+  .opgrid { display: grid; gap: 6px; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); margin: 8px 0; }
+  .opgrid .btn { font-family: var(--mono); font-size: 13px; text-align: left; }
+  .opgrid .btn.forbid { border-style: dashed; }
+  .files { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); }
+  .file { border: 1px solid var(--line); border-radius: 10px; background: var(--bg); overflow: hidden; min-width: 0; }
+  .file h6 { margin: 0; padding: 4px 10px; font-size: 12.5px; font-family: var(--mono); background: var(--surface-2); border-bottom: 1px solid var(--line); }
+  .file pre { margin: 0; border: 0; border-radius: 0; background: none; font-size: 13px; padding: 8px 10px; }
+  .file.changed { border-color: var(--accent); }
+  .file.changed h6 { background: var(--accent-soft); color: var(--accent); }
+  .checks { display: flex; flex-direction: column; gap: 4px; font-family: var(--mono); font-size: 13.5px; }
+  .checks label { display: flex; gap: 6px; align-items: center; }
+</style>
+</head>
+<body data-chapter="11">
+<main>
+
+<header class="chapter-head">
+  <p class="eyebrow">Chapter 11 · Abstract Data Types and Encapsulation Constructs</p>
+  <h1>Abstract Data Type과 Encapsulation</h1>
+  <p class="lead">자료 구조의 내부 표현을 감추고 정해진 연산으로만 다루게 하는 것, 그것이 data abstraction입니다. 이 장에서는 abstract data type(ADT)이 무엇이고 C++, Java, C#, Ruby가 이를 어떻게 지원하는지, 원소 타입을 매개변수로 받는 ADT는 어떻게 만드는지 살펴봅니다. 이어서 큰 프로그램을 나누어 관리하기 위한 encapsulation 구조와, 이름 충돌을 막는 naming encapsulation(namespace, package, module)을 다룹니다.</p>
+  <div class="objectives">
+    <h4>이 장을 마치면</h4>
+    <ul>
+      <li>process abstraction과 data abstraction을 구분하고, abstract data type의 두 조건을 말할 수 있습니다.</li>
+      <li>information hiding이 신뢰성, 유지보수, 표현 교체에 어떤 이점을 주는지 예를 들어 설명할 수 있습니다.</li>
+      <li>C++, Java, C#, Ruby에서 같은 stack ADT를 만들 때 접근 제어와 생성·소멸 방식이 어떻게 다른지 비교할 수 있습니다.</li>
+      <li>C++ template과 Java·C# generic으로 parameterized ADT를 만드는 방식의 차이를 설명할 수 있습니다.</li>
+      <li>C header file 방식의 위험, C++ friend, C# assembly, 그리고 C++ namespace·Java package·Ruby module의 이름 해석 규칙을 설명할 수 있습니다.</li>
+    </ul>
+  </div>
+</header>
+
+<section id="abstraction">
+<h2>1. 추상화라는 개념</h2>
+<p><span class="term">abstraction</span>은 어떤 대상에서 가장 중요한 속성만 남긴 관점 또는 표현입니다. "까마귀는 새다"라고 말하면, 날개 둘·다리 둘·깃털 같은 새 공통의 속성은 따로 적지 않아도 됩니다. 까마귀만의 특징(검은색, 크기, 시끄러움)만 적으면 됩니다. 공통 속성을 걷어 내면 설명이 훨씬 단순해집니다.</p>
+<p>프로그래밍에서 추상화는 복잡성과 싸우는 도구입니다. 본질적인 속성에 집중하고 부수적인 것은 무시할 수 있게 해 줍니다. 현대 언어가 지원하는 추상화는 크게 두 가지입니다.</p>
+<div class="grid">
+  <div class="card"><h4>Process abstraction</h4><p>subprogram이 대표적입니다. <code>sortInt(list, listLen)</code>를 호출하는 쪽은 어떤 정렬 알고리즘이 쓰이는지 몰라도 됩니다. 알아야 할 것은 이름과 protocol(배열, 원소 타입, 길이, 호출하면 정렬된다는 사실)뿐입니다. 1940년대 Plankalkül부터 있던 오래된 개념입니다.</p></div>
+  <div class="card"><h4>Data abstraction</h4><p>자료의 표현과 그 자료에 대한 연산을 하나로 묶고, 표현은 감춥니다. data abstraction의 연산 자체가 process abstraction으로 정의되므로, process abstraction이 널리 쓰인 다음에야 data abstraction이 뒤따라 퍼질 수 있었습니다.</p></div>
+</div>
+
+<div class="quiz" data-answer="1">
+  <p class="quiz-q"><code>sortInt(list, listLen)</code>를 호출하는 프로그래머에게 "필요 없는" 정보는 무엇일까요?</p>
+  <ol>
+    <li>정렬할 배열의 이름과 원소 타입</li>
+    <li>subprogram 안에서 쓰는 정렬 알고리즘의 종류</li>
+    <li>배열의 길이</li>
+    <li>호출이 끝나면 배열이 정렬되어 있다는 사실</li>
+  </ol>
+  <p class="quiz-explain">process abstraction의 핵심은 "무엇을 하는가"만 보여 주고 "어떻게 하는가"를 감추는 것입니다. 호출 쪽은 이름과 protocol만 알면 되고, quicksort인지 merge sort인지는 알 필요가 없습니다.</p>
+</div>
+</section>
+
+<section id="data-abstraction">
+<h2>2. Data abstraction 소개</h2>
+<p>data abstraction의 출발점은 1960년 COBOL의 record입니다. C 계열 언어의 struct도 record입니다. <span class="term">abstract data type</span>(ADT)은 record 형태의 자료 구조에 그 자료를 다루는 subprogram을 함께 넣은 것이라고 볼 수 있습니다. 문법적으로 보면, 하나의 타입에 대한 자료 표현과 그 타입의 연산을 제공하는 subprogram만 담은 울타리(enclosure)입니다. 접근 제어를 이용해 쓸데없는 세부를 울타리 바깥에서 보이지 않게 감춥니다. ADT의 instance를 <span class="term">object</span>라고 부릅니다.</p>
+<p>12장에서 다룰 object-oriented programming은 data abstraction을 소프트웨어 개발에 쓰면서 자라난 것이고, data abstraction은 그 근본 구성 요소입니다.</p>
+
+<h3>내장 타입도 ADT다: floating-point</h3>
+<p>사실 Fortran I의 내장 타입부터 모두 ADT입니다. floating-point 타입을 생각해 보면, 변수를 만들 수 있고 산술 연산이 주어지지만 메모리 안의 실제 비트 형식은 보이지 않습니다. 사용자는 언어가 준 연산만 쓸 수 있고 표현의 일부(지수부, 가수부)를 직접 건드릴 수 없습니다. 이것이 <span class="term">information hiding</span>입니다. 덕분에 IEEE 754 표준이 나오기 전, 기계마다 floating-point 표현이 제각각이던 시절에도 프로그램은 다른 기계로 옮겨 갈 수 있었습니다.</p>
+
+<h3>사용자 정의 ADT의 두 조건</h3>
+<p>사용자가 만드는 ADT도 내장 타입과 같은 성질을 가져야 합니다. 정의하면 다음 두 조건을 만족하는 타입입니다.</p>
+<div class="callout key">
+  <span class="callout-title">Abstract data type의 정의</span>
+  <ol>
+    <li><b>표현을 감춘다</b> — 그 타입을 사용하는 program unit에게 object의 표현이 감춰져 있어서, object에 직접 할 수 있는 연산은 타입 정의가 제공하는 것뿐입니다.</li>
+    <li><b>하나의 문법 단위에 담는다</b> — 타입 선언과 연산의 protocol(이것이 타입의 interface)이 하나의 문법 단위 안에 있습니다. interface는 표현이나 연산의 구현에 의존하지 않고, 다른 program unit이 그 타입의 변수를 만들 수 있습니다.</li>
+  </ol>
+</div>
+<p>ADT를 사용하는 program unit을 그 타입의 <span class="term">client</span>라고 합니다. information hiding의 이점은 다음과 같습니다.</p>
+<ul>
+  <li><b>신뢰성</b> — client가 실수로든 고의로든 내부 표현을 직접 바꿀 수 없으므로 object의 무결성이 지켜집니다. object는 제공된 연산으로만 바뀝니다.</li>
+  <li><b>신경 쓸 범위가 줄어듦</b> — 어떤 변수의 값을 바꿀 수 있는 코드가 좁은 범위로 제한되므로, 코드를 이해하기 쉽고 잘못된 변경의 출처를 찾기도 쉽습니다.</li>
+  <li><b>이름 충돌 감소</b> — 변수의 scope가 작아집니다.</li>
+  <li><b>표현을 바꿔도 client는 그대로</b> — stack을 처음에 linked list로 구현했다가 메모리 관리 문제로 배열로 바꾼다고 해 봅시다. data abstraction을 썼다면 stack 타입을 정의한 코드만 고치면 되고 client는 고칠 필요가 없습니다. 물론 연산의 protocol이 바뀌면 client도 바뀌어야 합니다.</li>
+</ul>
+
+<h3>Accessor: 감춘 자료에 간접적으로 접근하기</h3>
+<p>현실에서는 client가 감춰진 자료에 접근해야 할 때가 자주 있습니다. 흔한 해법은 getter와 setter라고 부르는 <span class="term">accessor</span> method를 두는 것입니다. 자료를 public으로 여는 것보다 나은 이유는 세 가지입니다.</p>
+<ol>
+  <li>getter만 두고 setter를 두지 않으면 읽기 전용 접근을 줄 수 있습니다.</li>
+  <li>setter에 제약을 넣을 수 있습니다. 값이 특정 범위를 벗어나면 거부하는 식입니다.</li>
+  <li>client가 accessor로만 접근한다면, 자료 멤버의 실제 구현을 바꿔도 client는 영향을 받지 않습니다.</li>
+</ol>
+<p>엄밀히 말하면 자료를 public으로 두는 것도, accessor를 주는 것도 ADT 원칙을 어기는 것입니다. 불완전한 설계를 쓸 만하게 만드는 빈틈이라고 보는 사람도 있습니다. Ruby는 instance 자료를 public으로 만드는 것 자체를 막지만, accessor는 아주 쉽게 만들 수 있게 해 줍니다.</p>
+<p>타입 선언과 연산을 하나의 문법 단위로 묶으면 프로그램을 따로 compile할 수 있는 논리적 단위로 나눌 수 있습니다. 구현을 타입 선언과 같은 단위에 둘 수도 있고 다른 단위에 둘 수도 있습니다. 따로 두면 modularity가 높아지고 설계와 구현이 분명히 갈립니다. 같은 단위에 둔다면 구현 부분을 client에게서 감출 방법이 있어야 합니다.</p>
+
+<h3>예: stack</h3>
+<p>stack은 한쪽 끝(top)의 원소에만 접근할 수 있는 자료 구조입니다. stack ADT에 다음과 같은 추상 연산이 있다고 합시다.</p>
+<div class="table-scroll">
+<table>
+  <tr><th>연산</th><th>뜻</th></tr>
+  <tr><td><code>create(stack)</code></td><td>stack을 만들고 초기화합니다.</td></tr>
+  <tr><td><code>destroy(stack)</code></td><td>stack이 쓰던 저장 공간을 해제합니다.</td></tr>
+  <tr><td><code>empty(stack)</code></td><td>비어 있으면 참을 돌려줍니다.</td></tr>
+  <tr><td><code>push(stack, element)</code></td><td>원소를 top에 넣습니다.</td></tr>
+  <tr><td><code>pop(stack)</code></td><td>top 원소를 없앱니다.</td></tr>
+  <tr><td><code>top(stack)</code></td><td>top 원소의 복사본을 돌려줍니다.</td></tr>
+</table>
+</div>
+<p>변수를 선언하기만 해도 자료 구조가 만들어지고, scope가 끝날 때 저절로 해제되는 구현에서는 <code>create</code>와 <code>destroy</code>가 필요 없습니다. client는 <code>create(stk1); push(stk1, color1); push(stk1, color2); temp = top(stk1);</code>처럼 연산만 부릅니다. 아래 실습에서 client 입장이 되어 연산을 시도해 보세요.</p>
+
+<div class="widget">
+  <div class="widget-title">Stack ADT: interface로 들어오는 연산과 막히는 연산</div>
+  <div class="widget-body">
+    <p class="hint">위쪽 버튼은 public interface의 연산, 점선 버튼은 private 표현을 직접 건드리는 client 코드입니다. 점선 버튼을 눌러 compiler가 무엇을 막는지 확인한 다음, 내부 표현을 배열에서 linked list로 바꿔 보세요. interface만 쓴 client 코드는 그대로 동작하지만 표현을 건드리던 코드는 이름부터 사라집니다. "private을 해제했다면" 상자를 켜면 막혔던 코드가 실제로 실행되어 stack이 망가지는 모습을 볼 수 있습니다.</p>
+    <div id="w-stack"></div>
+  </div>
+</div>
+
+<div class="quiz" data-answer="2">
+  <p class="quiz-q">stack ADT의 구현을 linked list에서 배열로 바꿨습니다. client 코드를 고쳐야 하는 경우는 언제일까요?</p>
+  <ol>
+    <li>항상 고쳐야 한다. 표현이 바뀌었기 때문이다.</li>
+    <li>client가 <code>push</code>와 <code>pop</code>만 썼다면 고쳐야 한다.</li>
+    <li>연산의 protocol(이름, 매개변수, 반환 타입)이 바뀐 경우에만 고쳐야 한다.</li>
+    <li>절대 고칠 필요가 없다. protocol이 바뀌어도 마찬가지다.</li>
+  </ol>
+  <p class="quiz-explain">information hiding 덕분에 client는 표현에 의존하지 않습니다. 따라서 표현을 바꿔도 client는 그대로입니다. 다만 interface에 해당하는 연산의 protocol이 바뀌면 그것을 호출하는 client도 바뀌어야 합니다.</p>
+</div>
+</section>
+
+<section id="design-issues">
+<h2>3. ADT의 설계 문제</h2>
+<p>ADT를 지원하는 언어는 타입 선언과, 그 타입의 연산을 구현하는 subprogram의 prototype을 둘러싸는 문법 단위를 제공해야 합니다. 이 단위는 client에게 보여야 client가 그 타입의 변수를 선언하고 다룰 수 있습니다. 타입 이름은 밖에서 보여야 하지만 타입의 표현은 감춰져야 합니다. 표현과 연산 정의가 이 단위 안에 있을지 밖에 있을지는 언어마다 다릅니다.</p>
+<p>ADT object에 일반적으로 미리 제공할 만한 연산은 거의 없습니다. 많은 타입에 두루 적용되는 것은 assignment와 같음·다름 비교 정도입니다. 언어가 assignment overloading을 허용하지 않으면 assignment는 ADT 안에 포함되어야 합니다. 비교도 미리 정의해 두는 것이 좋을 때와 아닐 때가 있습니다. 타입이 pointer로 구현되어 있다면 같음은 pointer가 같다는 뜻이 될 수 있는데, 설계자는 pointer가 가리키는 구조가 같다는 뜻을 원할 수도 있습니다.</p>
+<p>보편적이지는 않지만 많은 ADT에 필요한 연산이 있습니다. iterator(8장), accessor, 새 object의 일부를 초기화하는 <span class="term">constructor</span>, 그리고 암묵적 저장 공간 회수가 없는 언어에서 heap 공간을 돌려주는 <span class="term">destructor</span>입니다. 이런 것은 보통 타입 설계자가 직접 만들어야 합니다.</p>
+<div class="callout">
+  <span class="callout-title">설계 문제 세 가지</span>
+  <ol>
+    <li>ADT를 <b>매개변수화</b>할 수 있는가? 그러면 어떤 원소 타입이든 저장하는 구조를 하나의 ADT로 설계할 수 있습니다(5절).</li>
+    <li>어떤 <b>접근 제어</b>를 제공하고, 어떻게 지정하는가?</li>
+    <li>타입의 <b>명세와 구현을 물리적으로 분리</b>하는가, 아니면 그것을 개발자가 고르게 하는가?</li>
+  </ol>
+</div>
+
+<div class="quiz" data-answer="3">
+  <p class="quiz-q">ADT 타입이 pointer로 구현되어 있을 때, 언어가 같음 비교 <code>==</code>를 미리 제공하는 것이 문제가 될 수 있는 이유는 무엇일까요?</p>
+  <ol>
+    <li>pointer끼리는 비교할 수 없기 때문이다.</li>
+    <li>비교 연산은 반드시 constructor 안에서만 정의할 수 있기 때문이다.</li>
+    <li>ADT에는 연산을 하나도 미리 제공하면 안 되기 때문이다.</li>
+    <li>미리 제공된 <code>==</code>는 pointer가 같은지를 볼 텐데, 설계자는 가리키는 구조의 내용이 같은지를 원할 수 있기 때문이다.</li>
+  </ol>
+  <p class="quiz-explain">같음의 의미가 타입마다 다를 수 있으므로, 비교 연산을 언어가 일괄적으로 제공하기보다 ADT 설계자가 정하게 하는 편이 나을 때가 있습니다.</p>
+</div>
+</section>
+
+<section id="languages">
+<h2>4. 언어별 ADT 지원</h2>
+<p>data abstraction의 개념은 SIMULA 67에서 시작되었지만, SIMULA 67은 구현 세부를 감출 방법이 없어서 ADT를 완전히 지원하지는 못했습니다. 여기서는 C++, Java, C#, Ruby를 봅니다.</p>
+
+<h3>C++</h3>
+<p>C++은 C에 기능을 더해 만든 언어이고, 가장 먼저 더한 것이 object-oriented programming 지원이었습니다. ADT를 직접 지원하는 구조로 <code>class</code>와 <code>struct</code>가 있는데, 둘은 거의 같고 기본 접근 지정만 다릅니다(class는 private, struct는 public). struct는 보통 자료만 담을 때 씁니다. C++ class는 타입입니다.</p>
+<ul>
+  <li><b>Encapsulation</b> — class 안의 자료를 <span class="term">data member</span>, 함수를 <span class="term">member function</span>이라고 합니다. 모든 instance는 member function 한 벌을 공유하고, data member는 instance마다 따로 가집니다. instance는 static, stack-dynamic, heap-dynamic 어느 것이든 될 수 있습니다. stack-dynamic instance는 선언문이 elaboration될 때 만들어지고 scope가 끝나면 사라지며, heap-dynamic instance는 <code>new</code>로 만들고 <code>delete</code>로 없앱니다. stack-dynamic instance라도 heap 자료를 가리키는 pointer 멤버를 가질 수 있습니다.</li>
+  <li><b>Inline</b> — member function의 몸체까지 class 안에 적으면 암묵적으로 inline됩니다. 호출·복귀 연결 없이 호출한 자리에 코드가 들어가므로 실시간 응용에서 호출 비용을 아낄 수 있지만, class 정의(interface)가 지저분해져 읽기 어려워집니다. header만 class 안에 두고 몸체는 밖에서 따로 compile하면 명세와 구현이 분리됩니다.</li>
+  <li><b>Information hiding</b> — 감출 것은 <code>private</code> 절에, 보일 것은 <code>public</code> 절에 둡니다. public 절이 곧 instance의 interface입니다. subclass에는 보이고 client에는 안 보이는 <code>protected</code>도 있습니다(12장).</li>
+  <li><b>Constructor와 destructor</b> — constructor는 class와 같은 이름을 가지며 object가 만들어질 때 암묵적으로 호출됩니다. overloading할 수 있지만 parameter profile은 서로 달라야 합니다. destructor는 이름 앞에 <code>~</code>를 붙이고, instance의 lifetime이 끝날 때 암묵적으로 호출되어 pointer 멤버가 가리키는 heap 공간을 <code>delete</code>로 돌려줍니다. 디버깅용으로 멤버 값을 찍기도 합니다. 둘 다 반환 타입이 없고 명시적으로 호출할 수도 있습니다.</li>
+</ul>
+<pre><code>class Stack {
+  private:            // 멤버와 friend에게만 보임
+    int *stackPtr;
+    int maxLen;
+    int topSub;
+  public:             // client에게 보임
+    Stack() { stackPtr = new int [100]; maxLen = 99; topSub = -1; }
+    ~Stack() { delete [] stackPtr; }
+    void push(int number);
+    void pop();
+    int top();
+    int empty();
+};
+
+void main() {
+  Stack stk;          // Stack instance 생성 (stack-dynamic)
+  stk.push(42);
+  stk.push(17);
+  int topOne = stk.top();
+  stk.pop();
+}</code></pre>
+<p>Stack object는 stack-dynamic이지만 heap에 있는 배열을 pointer로 가리킵니다. 위처럼 class 정의에는 prototype만 두고 <code>Stack.h</code>에 저장한 뒤, 정의는 scope resolution 연산자 <code>::</code>를 써서 <code>Stack.cpp</code>에 <code>void Stack::push(int number) { … }</code>처럼 적을 수 있습니다.</p>
+
+<h3>Java</h3>
+<p>Java의 ADT 지원은 C++과 비슷하지만 중요한 차이가 있습니다.</p>
+<ul>
+  <li>모든 object는 heap에서 할당되고 reference 변수로 접근합니다.</li>
+  <li>method는 class 안에서 완전히 정의되어야 합니다(몸체가 header와 함께 있어야 함). 그래서 Java ADT는 하나의 문법 단위에서 선언과 정의가 함께 이루어집니다. interface는 예외로, method header만 갖습니다. compiler는 override되지 않는 method를 inline할 수 있습니다.</li>
+  <li>모든 object를 암묵적으로 garbage collection하므로 destructor가 없습니다. 해제 코드를 신경 쓸 필요가 없습니다. <code>finalize</code> method가 destructor 비슷한 역할을 합니다.</li>
+  <li>private·public 절 대신, 접근 수정자를 각 method와 변수 정의에 하나씩 붙입니다. 수정자가 없으면 <b>package 접근</b>이 됩니다(7절).</li>
+</ul>
+
+<h3>C#</h3>
+<p>C#은 C++과 Java를 바탕으로 새 구조를 더한 언어입니다. Java처럼 class instance는 모두 heap-dynamic입니다. 모든 class에 instance 자료의 초깃값(int는 0, boolean은 false 같은)을 주는 default constructor가 미리 정의되어 있고, 사용자가 constructor를 만들어 일부만 초기화하면 나머지는 default constructor가 채웁니다. destructor를 정의할 수는 있지만 garbage collection을 쓰므로 거의 쓰지 않습니다.</p>
+<ul>
+  <li><b>struct</b> — C# struct는 C++ struct와 아주 다릅니다. constructor, property, method, 자료 필드를 가질 수 있고 interface를 구현할 수 있지만 상속은 지원하지 않는 가벼운 class입니다. 가장 큰 차이는 reference 타입이 아니라 <b>value 타입</b>이라는 점입니다. run-time stack에 할당되고 매개변수로 넘길 때 기본적으로 pass-by-value됩니다. C#의 모든 value 타입은, primitive 타입까지 포함해 사실 struct입니다. 상속의 base가 될 일이 없는 작고 단순한 타입에 씁니다.</li>
+  <li><b>접근 제어</b> — <code>private</code>, <code>protected</code>를 Java와 똑같이 씁니다.</li>
+  <li><b>property</b> — Delphi에서 물려받은 기능으로, client가 method를 명시적으로 부르지 않고도 getter·setter를 쓰게 해 줍니다. client는 public 변수처럼 <code>w.DegreeDays = …</code>라고 쓰지만 실제로는 setter가 실행됩니다. setter 안에서는 암묵적 변수 <code>value</code>로 새 값을 받습니다.</li>
+</ul>
+<pre><code>public class Weather {
+  public int DegreeDays {           // DegreeDays는 property
+    get { return degreeDays; }
+    set {
+      if (value &lt; 0 || value &gt; 30)
+        Console.WriteLine("Value is out of range: {0}", value);
+      else degreeDays = value;
+    }
+  }
+  private int degreeDays;
+}</code></pre>
+<p>C# stack은 Java 버전과 출력 method 호출, 그리고 <code>empty</code>의 반환 타입이 <code>boolean</code> 대신 <code>bool</code>인 것만 다릅니다.</p>
+
+<h3>Ruby</h3>
+<ul>
+  <li><b>Encapsulation</b> — class는 <code>class</code>로 시작해 <code>end</code>로 닫습니다. instance 변수 이름은 반드시 <code>@</code>로 시작합니다. instance method는 <code>def … end</code>로 정의하고, class method는 <code>Stack.meth</code>처럼 이름 앞에 class 이름과 점을 붙입니다. constructor 이름은 <code>initialize</code>이고 overloading할 수 없으므로 class당 하나뿐입니다.</li>
+  <li><b>동적인 class</b> — 같은 이름의 class 정의를 다시 적으면 멤버가 추가됩니다. <code>String</code> 같은 내장 class도 확장할 수 있고, <code>remove_method</code>로 method를 지울 수도 있습니다. 유연성을 얻는 대신 읽기 쉬움(그리고 신뢰성)을 내준 설계입니다. 어느 시점의 class 동작을 알려면 프로그램 전체에서 그 class의 정의를 모두 찾아봐야 합니다.</li>
+  <li><b>Information hiding</b> — method의 접근 제어는 동적이어서 위반은 실행 중에야 발견됩니다. 기본은 public이고, <code>private</code>·<code>public</code> 함수를 인자 없이 부르면 그 뒤에 정의하는 method의 기본 접근이 바뀌고, <code>private :meth7</code>처럼 method 이름을 주면 그 method만 바뀝니다. 자료 멤버는 <b>모두 private이고 바꿀 수 없습니다.</b> accessor로 접근할 수 있는 instance 자료를 <span class="term">attribute</span>라고 부릅니다. getter는 <code>@</code>를 뗀 이름, setter는 그 이름에 <code>=</code>를 붙인 이름이며, <code>attr_reader</code>와 <code>attr_writer</code>로 자동 생성할 수 있습니다.</li>
+</ul>
+<p>Ruby에서는 모든 것이 object이고 배열은 object reference의 배열이므로, Ruby stack은 어떤 타입의 object든 담을 수 있습니다. constructor에 최대 길이를 넘기게 하거나 길이 제한을 아예 없앨 수도 있습니다. class 변수와 instance 변수의 이름 형태가 달라서 읽기 쉬움에서 약간 앞선다는 평가도 있습니다.</p>
+
+<div class="widget">
+  <div class="widget-title">같은 stack ADT, 네 언어의 접근 제어</div>
+  <div class="widget-body">
+    <p class="hint">언어 탭을 고르고, 아래 관점 버튼을 누르면 그 관점에 해당하는 줄이 강조되고 차이가 설명됩니다. 같은 관점을 유지한 채 언어만 바꿔 가며 비교해 보세요.</p>
+    <div id="w-langs"></div>
+  </div>
+</div>
+
+<div class="widget">
+  <div class="widget-title">Accessor의 효과: public 필드 vs property vs attr_*</div>
+  <div class="widget-body">
+    <p class="hint">C# 탭에서 값을 넣고 두 방식으로 대입해 보세요. property의 setter는 0~30 범위를 지키지만 public 필드는 무엇이든 받습니다. Ruby 탭에서는 <code>attr_reader</code>·<code>attr_writer</code>를 켜고 끄며 어떤 호출이 가능한지 확인해 보세요(Ruby는 실행 중에 오류가 납니다).</p>
+    <div id="w-accessor"></div>
+  </div>
+</div>
+
+<div class="quiz" data-answer="0">
+  <p class="quiz-q">다음 중 Ruby의 ADT 지원에 대한 설명으로 옳은 것은?</p>
+  <ol>
+    <li>instance 자료는 항상 private이며, 바깥에서 쓰려면 accessor method가 있어야 한다.</li>
+    <li>constructor를 여러 개 overloading할 수 있다.</li>
+    <li>접근 제어 위반은 compile 시간에 발견된다.</li>
+    <li>한 번 정의한 class에는 멤버를 더할 수 없다.</li>
+  </ol>
+  <p class="quiz-explain">Ruby의 자료 멤버는 모두 private이고 그것을 바꿀 수 없습니다. constructor <code>initialize</code>는 class당 하나뿐이고, method 접근 제어는 동적이라 실행 중에 위반이 드러납니다. class는 열려 있어서 언제든 멤버를 더하거나 뺄 수 있습니다.</p>
+</div>
+
+<div class="quiz" data-answer="2">
+  <p class="quiz-q">C# struct에 대한 설명으로 옳지 "않은" 것은?</p>
+  <ol>
+    <li>value 타입이라 run-time stack에 할당된다.</li>
+    <li>constructor, property, method를 가질 수 있고 interface를 구현할 수 있다.</li>
+    <li>다른 struct의 base가 되어 상속 계층을 만들 수 있다.</li>
+    <li>C#의 primitive 타입도 사실 struct다.</li>
+  </ol>
+  <p class="quiz-explain">C# struct는 상속을 지원하지 않습니다. 그래서 base 타입이 될 필요가 없는 작고 단순한 타입에 씁니다.</p>
+</div>
+</section>
+
+<section id="parameterized">
+<h2>5. Parameterized ADT</h2>
+<p>원소 타입마다 stack ADT를 따로 만드는 대신, 어떤 scalar 타입이든 담을 수 있는 stack 하나를 설계할 수 있으면 편리합니다. 이것은 static typing 언어에서만 생기는 문제입니다. Ruby 같은 dynamic typing 언어의 stack은 원래부터 아무 타입이나 담을 수 있고, 원소마다 타입이 달라도 됩니다.</p>
+
+<h3>C++ template class</h3>
+<p>stack의 <b>크기</b>를 일반화하려면 constructor만 바꾸면 됩니다. <code>Stack(int size)</code> constructor를 더하면 <code>Stack stk(150);</code>처럼 선언할 수 있고, 두 constructor를 모두 두면 기본 크기와 지정 크기를 골라 쓸 수 있습니다. <b>원소 타입</b>을 일반화하려면 class를 template으로 만들고 원소 타입을 template parameter로 둡니다.</p>
+<pre><code>template &lt;typename Type&gt;      // Type이 template parameter
+class Stack {
+  private:
+    Type *stackPtr;
+    int maxLen, topSub;
+  public:
+    Stack()         { stackPtr = new Type [100];  maxLen = 99;       topSub = -1; }
+    Stack(int size) { stackPtr = new Type [size]; maxLen = size - 1; topSub = -1; }
+    void push(Type number);
+    Type top();
+    …
+};
+
+Stack&lt;int&gt; myIntStack;</code></pre>
+<p>template class는 <b>compile 시간</b>에 instantiate되어 타입이 정해진 class가 됩니다. <code>Stack&lt;int&gt;</code>가 처음 나오면 int용 typed class가 만들어지고, 같은 타입으로 다시 선언하면 이미 만든 class를 씁니다.</p>
+
+<h3>Java 5.0 generic</h3>
+<p>Java 5.0은 generic parameter가 반드시 class여야 하는 형태의 parameterized ADT를 지원합니다(9장). generic이 생기기 전에도 <code>LinkedList</code>, <code>ArrayList</code> 같은 collection은 <code>Object</code> instance를 저장했으므로 어떤 object든 담을 수 있었습니다. 그러나 세 가지 문제가 있었습니다.</p>
+<ol>
+  <li>collection에서 꺼낼 때마다 알맞은 타입으로 cast해야 했습니다.</li>
+  <li>넣을 때 오류 검사가 없었습니다. Integer만 담으려던 collection에도 아무 class의 object나 들어갔습니다.</li>
+  <li>primitive 타입은 담을 수 없었습니다. int 값은 먼저 <code>Integer</code> instance로 감싸야 했습니다.</li>
+</ol>
+<pre><code>ArrayList myArray = new ArrayList();               // 5.0 이전 방식
+myArray.add(0, new Integer(47));
+Integer myInt = (Integer)myArray.get(0);           // cast 필요
+
+ArrayList &lt;Integer&gt; myArray = new ArrayList &lt;Integer&gt;();   // generic</code></pre>
+<p>generic <code>ArrayList&lt;Integer&gt;</code>에는 Integer object만 넣을 수 있고, 꺼낼 때 cast가 필요 없습니다. 첫째와 둘째 문제가 해결된 것입니다. 사용자도 <code>public class MyClass&lt;T&gt; { … }</code>처럼 generic class를 정의할 수 있지만, primitive를 저장할 수 없고 원소에 첨자로 접근할 수 없으며 <code>add</code> 같은 method로 넣어야 한다는 단점이 있습니다. 원서는 <code>ArrayList&lt;T&gt;</code>로 구현한 <code>Stack2&lt;T&gt;</code>를 예로 듭니다(<code>size</code>로 마지막 원소를 찾고 <code>remove</code>로 지웁니다).</p>
+<p><code>Collection&lt;?&gt;</code>은 모든 collection class를 받는 <b>wildcard class</b>입니다. 다만 <code>Collection&lt;?&gt; c = new ArrayList&lt;String&gt;();</code>에는 String이 아닌 것을 넣을 수 없습니다. 또 <code>&lt;T extends Comparable&gt;</code>처럼 쓰면 <code>Comparable</code> interface(<code>compareTo</code>가 선언된 곳)를 구현하지 않은 타입으로는 instantiate할 수 없습니다. 여기서 <code>extends</code>라는 단어가 어색하지만 subtype 개념과 관련된 선택입니다.</p>
+
+<h3>C# 2005 generic</h3>
+<p>C#도 처음에는 아무 class의 object나 담는 <code>ArrayList</code>, <code>Stack</code>, <code>Queue</code>를 두었다가 2005년 판에서 generic class를 더했습니다. 미리 정의된 generic collection은 <code>Array</code>, <code>List</code>, <code>Stack</code>, <code>Queue</code>, <code>Dictionary</code>(hash) 다섯 가지입니다. Java처럼 타입 섞임과 cast 문제를 없애 주고, 사용자 정의 generic collection은 첨자(정수나 문자열)로 접근하게 만들 수 있습니다. 반면 Java의 wildcard class는 C# 2005에 없습니다.</p>
+
+<div class="widget">
+  <div class="widget-title">Template·generic instantiation 실험실</div>
+  <div class="widget-body">
+    <p class="hint">C++ 탭: 타입 인자를 골라 선언을 추가하면 compiler가 만드는 typed class가 쌓입니다. 같은 타입을 다시 쓰면 재사용됩니다. Java 탭: raw <code>ArrayList</code>와 <code>ArrayList&lt;Integer&gt;</code>를 바꿔 가며 같은 연산을 해 보세요. 오류가 compile 시간에 나는지 실행 중에 나는지가 핵심입니다. 타입 인자 탭에서는 Java가 어떤 타입 인자를 거부하는지 봅니다.</p>
+    <div id="w-generic"></div>
+  </div>
+</div>
+
+<div class="quiz" data-answer="1">
+  <p class="quiz-q">Java 5.0 이전의 raw <code>ArrayList</code>에 Integer만 넣기로 했는데 실수로 String을 하나 넣었습니다. 그 문제가 처음 드러나는 때는?</p>
+  <ol>
+    <li><code>add</code>를 compile할 때</li>
+    <li>나중에 꺼내서 <code>(Integer)</code>로 cast할 때, 실행 중에</li>
+    <li>프로그램을 link할 때</li>
+    <li>드러나지 않는다. String이 Integer로 자동 변환된다.</li>
+  </ol>
+  <p class="quiz-explain">raw collection은 넣을 때 검사를 하지 않으므로 <code>add</code>는 통과합니다. 꺼낸 Object를 Integer로 cast하는 순간 실행 중 오류(ClassCastException)가 납니다. generic <code>ArrayList&lt;Integer&gt;</code>를 쓰면 <code>add</code>에서 compile 오류가 납니다.</p>
+</div>
+</section>
+
+<section id="encapsulation">
+<h2>6. Encapsulation 구조</h2>
+<p>ADT는 타입 하나만 담는 가장 작은 encapsulation입니다. 프로그램이 수천 줄을 넘으면 두 가지 실제 문제가 드러납니다.</p>
+<ol>
+  <li><b>조직</b> — subprogram과 ADT 정의를 한데 늘어놓는 것만으로는 프로그램을 머릿속에서 관리할 만큼 정리할 수 없습니다.</li>
+  <li><b>재compile</b> — 작은 프로그램은 고칠 때마다 전체를 다시 compile해도 되지만, 큰 프로그램에서는 그 비용이 큽니다. 바뀌지 않은 부분은 다시 compile하지 않을 방법이 필요합니다.</li>
+</ol>
+<p>두 문제의 해법은 논리적으로 관련된 코드와 자료를 묶되, 나머지를 다시 compile하지 않고 따로 compile할 수 있게 하는 것입니다. 이런 묶음이 <span class="term">encapsulation</span>입니다. 흔히 library로 만들어 다른 프로그램에서 재사용합니다. Python이나 Ruby처럼 subprogram을 중첩할 수 있는 언어에서는 중첩으로 조직할 수도 있지만, static scoping에 기댄 이 방식은 이상적이지 않아서(5장) 주된 조직 수단으로 쓰지 않습니다.</p>
+
+<h3>C의 encapsulation: header file</h3>
+<p>C는 ADT를 완전히 지원하지 않지만 흉내 낼 수 있습니다. 관련 함수와 자료 정의를 하나의 파일에 넣어 따로 compile합니다. 그 파일의 interface(자료, 타입, 함수 선언)는 별도의 <span class="term">header file</span>에 둡니다. 타입 표현은 header에서 struct를 가리키는 pointer로만 선언하고 struct의 완전한 정의는 구현 파일에만 두어 감출 수 있습니다. client는 <code>#include</code>로 header를 가져와 type checking을 받고, 이 <code>#include</code>는 client가 그 library에 의존한다는 사실을 문서화하는 역할도 합니다.</p>
+<div class="callout warn">
+  <span class="callout-title">header 방식의 허점</span>
+  <p><code>#include</code>는 파일 내용을 그 자리에 복사할 뿐이므로, 사용자가 header 내용을 client 파일에 직접 붙여 넣어도 동작합니다. 그러면 첫째, library 의존성이 문서에서 사라집니다. 둘째, library 작성자가 header와 구현을 모두 바꿨는데 사용자가 옛 header 복사본으로 새 구현을 쓰면, 예를 들어 구현은 <code>x</code>를 float으로, client는 int로 compile한 상태가 됩니다. <b>linker는 이 불일치를 찾아내지 못합니다.</b> header와 구현이 최신인지 확인하는 것은 사용자 책임이고 보통 make 같은 도구로 관리합니다. pointer 자체의 위험과, pointer의 대입·비교가 헷갈린다는 문제도 있습니다.</p>
+</div>
+
+<div class="widget">
+  <div class="widget-title">C header 복사본이 낡았을 때 생기는 일</div>
+  <div class="widget-body">
+    <p class="hint">단계를 넘기며 어떤 파일이 바뀌는지 보세요. 마지막 단계에서는 library가 <code>x</code>에 저장하는 float 값을 바꿔 볼 수 있습니다. client는 같은 4바이트를 int로 읽습니다.</p>
+    <div id="w-header"></div>
+  </div>
+</div>
+
+<h3>C++의 encapsulation과 friend</h3>
+<p>C++은 C처럼 header와 구현 파일을 쓸 수도 있고, class header와 정의를 쓸 수도 있습니다. template이 아닌 class는 header에 member function prototype만 두고 정의는 다른 파일에 두어 interface와 구현을 깔끔하게 나눕니다. 반면 template과 분리 compile이 얽혀 있고 C++ 프로그램에 C linker를 쓰는 탓도 있어서, template library의 header에는 정의까지 통째로 들어가는 경우가 많습니다.</p>
+<p>class는 있지만 일반적인 encapsulation 구조가 없으면 생기는 문제가 있습니다. matrix ADT와 vector ADT가 있고 둘을 곱하는 연산이 필요하다면, 그 코드는 양쪽의 private 멤버에 접근해야 하지만 어느 class에도 자연스럽게 속하지 않습니다. C++은 class 밖의 함수를 그 class의 <span class="term">friend</span>로 선언해 private 멤버에 접근하게 해 줍니다. 곱셈 함수를 두 class 모두의 friend로 두면 됩니다. class 전체를 friend로 선언할 수도 있습니다.</p>
+<pre><code>class Matrix;                 // class 선언
+class Vector {
+  friend Vector multiply(const Matrix&amp;, const Vector&amp;);
+  …
+};
+class Matrix {
+  friend Vector multiply(const Matrix&amp;, const Vector&amp;);
+  …
+};
+Vector multiply(const Matrix&amp; m1, const Vector&amp; v1) { … }</code></pre>
+
+<h3>C# assembly</h3>
+<p>C#에는 class보다 큰 encapsulation으로, 모든 .NET 언어가 쓰는 <span class="term">assembly</span>가 있습니다. .NET 응용은 하나 이상의 assembly로 이루어지고, assembly는 응용 프로그램에게 하나의 DLL(dynamic link library)이나 실행 파일(.exe)처럼 보이는 파일(실제로는 여러 파일일 수 있음)입니다. 주요 구성 요소는 다음과 같습니다.</p>
+<ul>
+  <li>원래 언어에서 compile된 중간 언어 코드, 즉 <b>CIL</b>(Common Intermediate Language). 모든 .NET 언어가 쓰며, 실행할 때 그 기계의 native code로 just-in-time compile됩니다.</li>
+  <li>정의한 모든 class와 사용하는 모든 외부 class를 기술하는 <b>metadata</b></li>
+  <li>참조하는 assembly 목록과 assembly <b>version 번호</b></li>
+</ul>
+<p>assembly는 .NET 소프트웨어 배포의 기본 단위이고, 한 응용만 쓰는 private assembly와 아무 응용이나 쓰는 public assembly가 있습니다. C#의 <code>internal</code> 접근 수정자가 붙은 멤버는 같은 assembly 안의 모든 class에 보입니다. Java에서는 비슷한 배포 단위로 <code>jar</code> 유틸리티로 만드는 JAR(Java Archive)이 있습니다.</p>
+
+<div class="quiz" data-answer="2">
+  <p class="quiz-q">C에서 client가 header를 <code>#include</code>하지 않고 그 내용을 복사해 넣었다가, library의 header·구현이 갱신된 뒤 옛 복사본으로 다시 build했습니다. 무엇이 이 불일치를 잡아 줄까요?</p>
+  <ol>
+    <li>compiler가 client를 compile할 때 잡는다.</li>
+    <li>linker가 두 object file의 타입을 비교해서 잡는다.</li>
+    <li>언어 차원에서는 아무것도 잡지 못한다. 사용자가 make 같은 도구로 관리해야 한다.</li>
+    <li>실행 중에 run-time system이 잡는다.</li>
+  </ol>
+  <p class="quiz-explain">client는 옛 선언과 일관되게 compile되므로 compiler는 문제를 볼 수 없고, linker는 이름만 맞추므로 타입 불일치를 알아채지 못합니다. 실행하면 잘못된 값이 나올 뿐 오류는 나지 않습니다.</p>
+</div>
+</section>
+
+<section id="naming">
+<h2>7. Naming encapsulation</h2>
+<p>지금까지의 encapsulation은 compile 단위로 프로그램을 나누는 수단이었습니다. 큰 프로그램에는 또 다른 종류가 필요합니다. 여러 개발자가 따로따로, 때로는 다른 지역에서 작업하면, 각자가 짓는 변수·method·class 이름이 다른 사람의 이름과 우연히 겹치지 않게 할 방법이 있어야 합니다. library도 같은 문제를 낳습니다. 오늘날 프로그램은 크고 복잡한 표준 library와 응용별 library에 크게 의존하는데, library 작성자는 client 프로그램이나 다른 library가 어떤 이름을 쓰는지 알 길이 없습니다.</p>
+<p><span class="term">naming encapsulation</span>은 이름 scope를 정의해서 이런 충돌을 막습니다. library마다, 또는 시스템의 논리적 부분마다 자기 naming encapsulation을 둡니다. 이것은 <b>논리적</b> encapsulation이라 물리적으로 붙어 있을 필요가 없습니다. 서로 다른 곳에 저장된 코드 묶음을 같은 namespace에 넣을 수 있습니다.</p>
+
+<h3>C++ namespace</h3>
+<p>stack header가 쓰는 이름이 다른 library와 겹칠까 걱정된다면 선언 전체를 <code>namespace myStackSpace { … }</code> 블록에 넣습니다. 구현 파일은 <code>myStackSpace::topSub</code>처럼 scope resolution 연산자로 이름을 가리키거나, 같은 namespace 블록 안에 들어가서 이름을 직접 쓸 수 있습니다. 후자가 간단하지만 어떤 이름이 어디서 선언됐는지 덜 분명해집니다. client가 namespace 안의 이름에 접근하는 방법은 세 가지입니다.</p>
+<div class="table-scroll">
+<table>
+  <tr><th>방법</th><th>코드</th><th>효과</th></tr>
+  <tr><td>이름을 namespace로 한정</td><td><code>myStackSpace::topSub</code></td><td>그 참조 하나만 해결</td></tr>
+  <tr><td>using 선언(이름 하나)</td><td><code>using myStackSpace::topSub;</code></td><td><code>topSub</code>만 보이게 함</td></tr>
+  <tr><td>using 지시(namespace 전체)</td><td><code>using namespace myStackSpace;</code></td><td>그 namespace의 모든 이름을 바로 씀</td></tr>
+</table>
+</div>
+<p>namespace는 C++에서 복잡한 기능이고 여기서는 가장 단순한 부분만 다룹니다. C#의 namespace도 C++과 아주 비슷합니다.</p>
+
+<h3>Java package</h3>
+<p>Java의 naming encapsulation은 <span class="term">package</span>입니다. package는 여러 타입(class나 interface) 정의를 담을 수 있고, 한 package 안의 타입들은 서로 <b>부분적인 friend</b>입니다. 접근 수정자가 없거나 public 또는 protected인 entity는 같은 package의 다른 모든 타입에 보입니다. 수정자가 없는 entity는 package 전체에서 보이므로 <b>package scope</b>를 가진다고 말합니다. 그래서 Java는 C++의 friend 함수·friend class가 따로 필요하지 않고, 실제로 두지 않습니다.</p>
+<ul>
+  <li>파일 첫 줄의 <code>package stkpkg;</code>로 그 파일의 자원이 속할 package를 정합니다. package 선언이 없는 파일은 모두 이름 없는 같은 package에 들어갑니다.</li>
+  <li>client는 <code>stkpkg.myStack</code>처럼 완전히 한정된 이름으로 참조할 수 있습니다. package가 중첩되면 번거로우므로 <code>import stkpkg.myStack;</code>이나 <code>import stkpkg.*;</code>로 줄여 씁니다.</li>
+  <li><code>import</code>는 <b>줄여 쓰는 수단일 뿐</b>입니다. 감춰진 자원을 보이게 해 주지 않습니다. 반대로 compiler나 class loader가 (package 이름과 CLASSPATH로) 찾을 수 있는 것은 감춰지지 않습니다. <code>import</code>는 의존 관계를 문서화하는 효과도 있습니다.</li>
+</ul>
+
+<h3>Ruby module</h3>
+<p>Ruby의 class도 namespace 역할을 하지만, 따로 <span class="term">module</span>이라는 naming encapsulation이 있습니다. module은 보통 method와 상수를 모아 두며, 그 이름들이 별도의 namespace에 있어서 module을 쓰는 프로그램의 이름과 충돌하지 않습니다. class와 달리 instance를 만들 수 없고 subclass도 만들 수 없으며 변수를 정의하지 않습니다. module 안의 method는 이름에 module 이름을 포함합니다.</p>
+<pre><code>module MyStuff
+  PI = 3.14159265
+  def MyStuff.mymethod1(p1)
+    …
+  end
+end
+
+require 'myStuffMod'      # module이 저장된 파일을 먼저 가져온다
+MyStuff.mymethod1(x)      # module 이름을 통해 접근한다</code></pre>
+<p>module은 12장에서 mixin으로 다시 등장합니다.</p>
+
+<div class="widget">
+  <div class="widget-title">이름 해석 놀이터: namespace · package · module</div>
+  <div class="widget-body">
+    <p class="hint">언어를 고르고 client 쪽 선언(using, import, require)을 켜고 끈 뒤 참조식을 눌러 보세요. 이름이 어디로 해석되는지, 혹은 왜 오류가 나는지가 나옵니다. C++에서는 이름이 겹치는 두 번째 library <code>otherLib</code>와 client 자신의 전역 변수도 켜 볼 수 있습니다. 결과는 실제 compiler·interpreter(clang++, javac, ruby)로 확인한 것입니다.</p>
+    <div id="w-names"></div>
+  </div>
+</div>
+
+<div class="quiz" data-answer="3">
+  <p class="quiz-q">C++ client가 <code>using namespace myStackSpace;</code>와 <code>using namespace otherLib;</code>를 모두 적었고, 두 namespace 모두 <code>topSub</code>를 정의합니다. <code>p = topSub;</code>는 어떻게 될까요?</p>
+  <ol>
+    <li>먼저 적은 <code>myStackSpace::topSub</code>로 해석된다.</li>
+    <li>나중에 적은 <code>otherLib::topSub</code>로 해석된다.</li>
+    <li>link 시간에 오류가 난다.</li>
+    <li>모호하다는 compile 오류가 난다. <code>myStackSpace::topSub</code>처럼 한정해야 한다.</li>
+  </ol>
+  <p class="quiz-explain">using 지시는 두 namespace의 이름을 모두 보이게 하므로, 한정하지 않은 <code>topSub</code>는 후보가 둘이 되어 모호합니다. 적은 순서는 상관없습니다. 이럴 때 한정된 이름을 쓰면 됩니다.</p>
+</div>
+
+<div class="quiz" data-answer="1">
+  <p class="quiz-q">다른 package에 있는 client가 <code>import stkpkg.*;</code>를 적었습니다. <code>stkpkg</code> 안의 접근 수정자 없는 class <code>Helper</code>는 어떻게 될까요?</p>
+  <ol>
+    <li>import했으므로 사용할 수 있다.</li>
+    <li>사용할 수 없다. <code>import</code>는 줄여 쓰기일 뿐이고 <code>Helper</code>는 package scope라 밖에서 보이지 않는다.</li>
+    <li><code>stkpkg.Helper</code>처럼 완전히 한정하면 사용할 수 있다.</li>
+    <li>같은 JAR에 있으면 사용할 수 있다.</li>
+  </ol>
+  <p class="quiz-explain">수정자가 없는 class는 같은 package 안에서만 보입니다. <code>import</code>는 감춰진 것을 보이게 해 주지 않으므로, 짧은 이름이든 완전히 한정된 이름이든 다른 package에서는 쓸 수 없습니다.</p>
+</div>
+</section>
+
+<section id="summary">
+<h2>핵심 정리</h2>
+<ul class="summary">
+  <li><b>두 가지 추상화</b> — process abstraction은 subprogram으로 "어떻게"를 감추고, data abstraction은 자료 표현과 연산을 묶고 표현을 감춥니다.</li>
+  <li><b>ADT의 조건</b> — 표현을 client에게 감추어 정의된 연산으로만 다루게 하고, 타입 선언과 연산 protocol을 하나의 문법 단위에 담습니다. 내장 floating-point 타입도 ADT입니다.</li>
+  <li><b>Information hiding의 이점</b> — 신뢰성, 신경 쓸 코드 범위 축소, 이름 충돌 감소, 그리고 client를 고치지 않고 표현을 바꿀 수 있다는 점입니다. accessor는 읽기 전용, 값 제약, 구현 교체를 가능하게 합니다.</li>
+  <li><b>설계 문제</b> — 매개변수화를 허용하는가, 어떤 접근 제어를 어떻게 지정하는가, 명세와 구현을 물리적으로 나누는가.</li>
+  <li><b>C++</b> — class의 private·public·protected 절, stack·heap instance, 명시적 <code>delete</code>, constructor·destructor, 몸체를 class 안에 쓰면 inline됩니다.</li>
+  <li><b>Java·C#</b> — object는 모두 heap에 있고 garbage collection합니다. Java는 수정자를 선언마다 붙이고, C#은 value 타입 struct와 property를 더했습니다.</li>
+  <li><b>Ruby</b> — 자료 멤버는 언제나 private이고, method 접근 제어는 동적입니다. class는 실행 중에도 열려 있습니다.</li>
+  <li><b>Parameterized ADT</b> — C++ template은 compile 시간에 타입별 class로 instantiate됩니다. Java 5.0·C# 2005의 generic은 cast와 타입 섞임 문제를 없앴고, Java generic의 인자는 class여야 하며 wildcard와 bound(<code>extends</code>)를 지원합니다.</li>
+  <li><b>Encapsulation 구조</b> — 큰 프로그램의 조직과 재compile 문제를 풉니다. C header file은 복사본이 낡아도 linker가 잡지 못합니다. C++은 friend로, C#은 assembly와 <code>internal</code>로 여러 타입을 묶습니다.</li>
+  <li><b>Naming encapsulation</b> — C++·C# namespace, Java package, Ruby module은 이름 충돌을 막는 논리적 scope입니다. Java <code>import</code>는 줄여 쓰기일 뿐 접근을 넓히지 않습니다.</li>
+</ul>
+</section>
+
+</main>
+<script src="assets/ch11.js"></script>
+</body>
+</html>
